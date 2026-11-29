@@ -64,9 +64,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: doctorchart-backend-go/go.mod
-          cache-dependency-path: |
-            doctorchart-backend-go/go.sum
-            bycode-image-email-service-go/pkg/media/go.sum
+          cache: false
       - name: Provision synthetic databases
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
