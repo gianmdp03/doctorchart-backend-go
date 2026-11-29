@@ -73,6 +73,15 @@ func TestClinicalHistoryValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	form := historyForm(t)
+	// Even a customized required detail only applies to an affirmative answer.
+	fields := list(object(list(form["categories"])[0])["fields"])
+	for _, group := range ClinicalHistoryGroups() {
+		for _, raw := range fields {
+			if field := object(raw); field["key"] == group.Details {
+				field["required"] = true
+			}
+		}
+	}
 	for _, test := range []struct {
 		name   string
 		values map[string]any

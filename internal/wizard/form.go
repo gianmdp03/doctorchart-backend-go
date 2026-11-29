@@ -158,6 +158,12 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 	}
 	visible := fieldVisibility(fields, values)
 	violations := clinicalHistoryErrors(values, visible)
+	// The clinical history validator already requires each applicable detail.
+	// A configured required flag must not require text after a negative answer.
+	statusControlled := make(map[string]bool, len(ClinicalHistoryGroups()))
+	for _, group := range ClinicalHistoryGroups() {
+		statusControlled[group.Details] = visible(group.Status)
+	}
 	issue := func(key, code string) {
 		violations = append(violations, api.FieldError{Path: valuePath(key), Code: code})
 	}
@@ -191,9 +197,10 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 			continue
 		}
 		value := values[key]
+		required := flag(field["required"]) && !statusControlled[key]
 		result.Values[key] = value
 		if value == nil {
-			if flag(field["required"]) {
+			if required {
 				issue(key, "REQUIRED")
 			}
 			continue
@@ -221,7 +228,7 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 			issue(key, "INVALID_TYPE")
 			continue
 		}
-		if flag(field["required"]) {
+		if required {
 			if value, ok := value.(string); ok && strings.TrimSpace(value) == "" {
 				issue(key, "REQUIRED")
 			}
