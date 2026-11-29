@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -148,10 +151,34 @@ func TestStartupCreatesSchemaAndServesHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
+	tlsListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsPort := tlsListener.Addr().(*net.TCPAddr).Port
+	if err := tlsListener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
+	certFixture := httptest.NewTLSServer(http.NotFoundHandler())
+	keyPair := certFixture.TLS.Certificates[0]
+	certFixture.Close()
+	keyDER, err := x509.MarshalPKCS8PrivateKey(keyPair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: keyPair.Certificate[0]})
+	certFile, keyFile := filepath.Join(root, "fixture.crt"), filepath.Join(root, "fixture.key")
+	if err := os.WriteFile(certFile, certificate, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
 	dotenv := fmt.Sprintf("DATABASE_URL='%s'\nMEDIA_DATABASE_URL='%s'\nGATEWAY_SHARED_SECRET=%s\nSERVICES_BILLING_SHARED_SECRET=%s\nSERVICES_BILLING_URL=%s\nPORT=%d\nSTORAGE_TYPE=local\nSTUDIES_STORAGE_DIR='%s'\n", runtimeDatabase.String(), mediaDatabase.String(), strings.Repeat("g", 64), strings.Repeat("b", 64), billing.URL, port, filepath.Join(root, "studies"))
+	dotenv += fmt.Sprintf("DOCTORCHART_TLS_CERT_FILE='%s'\nDOCTORCHART_TLS_KEY_FILE='%s'\nDOCTORCHART_TLS_PORT=%d\n", certFile, keyFile, tlsPort)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(dotenv), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +229,15 @@ func TestStartupCreatesSchemaAndServesHealth(t *testing.T) {
 		}
 	})
 	client := &http.Client{Timeout: 2 * time.Second}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(certificate) {
+		t.Fatal("could not trust fixture certificate")
+	}
+	tlsTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	t.Cleanup(tlsTransport.CloseIdleConnections)
+	tlsClient := &http.Client{Timeout: 2 * time.Second, Transport: tlsTransport}
 	healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/doctorchart/health", port)
+	tlsHealthURL := fmt.Sprintf("https://127.0.0.1:%d/api/doctorchart/health", tlsPort)
 	ready := false
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -210,8 +245,14 @@ func TestStartupCreatesSchemaAndServesHealth(t *testing.T) {
 		if err == nil {
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK {
-				ready = true
-				break
+				secureResponse, err := tlsClient.Get(tlsHealthURL)
+				if err == nil {
+					secureResponse.Body.Close()
+					ready = secureResponse.StatusCode == http.StatusOK && len(secureResponse.TLS.VerifiedChains) != 0
+					if ready {
+						break
+					}
+				}
 			}
 		}
 		select {
@@ -221,7 +262,7 @@ func TestStartupCreatesSchemaAndServesHealth(t *testing.T) {
 		}
 	}
 	if !ready {
-		t.Fatal("empty database startup did not serve HTTP health")
+		t.Fatal("empty database startup did not serve both HTTP and verified HTTPS health")
 	}
 	var tables, specialties int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_tables WHERE schemaname='public'").Scan(&tables); err != nil {
@@ -230,7 +271,7 @@ func TestStartupCreatesSchemaAndServesHealth(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM specialties").Scan(&specialties); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 57 || specialties == 0 {
+	if tables != 62 || specialties == 0 {
 		t.Fatalf("health served with %d tables and %d specialties", tables, specialties)
 	}
 	probe := func(path string, expected int) {

@@ -25,6 +25,14 @@ func seedBaseline16(t *testing.T, source *sql.DB) {
 
 func seedCopySource(t *testing.T, source *sql.DB, schema []byte, version int, checksum string, catalogs map[int]string) {
 	t.Helper()
+	var major int
+	if err := source.QueryRowContext(t.Context(), "SELECT current_setting('server_version_num')::integer/10000").Scan(&major); err != nil {
+		t.Fatal(err)
+	}
+	catalog, exists := catalogs[major]
+	if !exists {
+		t.Skipf("historical baseline %d has no published fingerprint for PostgreSQL %d", version, major)
+	}
 	tx, err := source.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -36,11 +44,7 @@ func seedCopySource(t *testing.T, source *sql.DB, schema []byte, version int, ch
 	if _, err := tx.Exec(string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	var major int
-	if err := tx.QueryRow("SELECT current_setting('server_version_num')::integer/10000").Scan(&major); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec("INSERT INTO app_schema_state(id,backend,baseline_version,sql_sha256,catalog_sha256) VALUES(1,$1,$2,$3,$4)", Backend, version, checksum, catalogs[major]); err != nil {
+	if _, err := tx.Exec("INSERT INTO app_schema_state(id,backend,baseline_version,sql_sha256,catalog_sha256) VALUES(1,$1,$2,$3,$4)", Backend, version, checksum, catalog); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

@@ -314,14 +314,9 @@ func (s *Store) Routes(mux *http.ServeMux) {
 			api.WriteError(w, err)
 			return
 		}
-		etag := `"` + digest + `"`
 		w.Header().Set("Cache-Control", "private, no-store")
-		if r.Header.Get("If-None-Match") == etag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
 		w.Header().Set("Content-Type", "image/png")
-		w.Header().Set("ETag", etag)
+		w.Header().Set("ETag", `"`+digest+`"`)
 		http.ServeContent(w, r, "signature.png", time.Time{}, bytes.NewReader(pngBytes))
 	})
 	register(mux, "GET /api/doctorchart/workspace/print-identity", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
@@ -392,14 +387,9 @@ func (s *Store) Routes(mux *http.ServeMux) {
 			api.WriteError(w, err)
 			return
 		}
-		etag := `"` + digest + `"`
 		w.Header().Set("Cache-Control", "private, no-store")
-		if r.Header.Get("If-None-Match") == etag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
 		w.Header().Set("Content-Type", "image/webp")
-		w.Header().Set("ETag", etag)
+		w.Header().Set("ETag", `"`+digest+`"`)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		http.ServeContent(w, r, "clinic-logo.webp", time.Time{}, bytes.NewReader(webpBytes))
 	})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -34,6 +35,14 @@ func run() error {
 	c, err := config.Load()
 	if err != nil {
 		return err
+	}
+	var serverTLS *tls.Config
+	if c.TLSCertFile != "" {
+		cert, err := tls.LoadX509KeyPair(c.TLSCertFile, c.TLSKeyFile)
+		if err != nil {
+			return errors.New("could not load DoctorChart's server certificate and key")
+		}
+		serverTLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
 	}
 	reviews, err := workspace.NewReviewAuthority(os.Getenv("DOCTORCHART_TEMPLATE_REVIEW_MANIFEST"), os.Getenv("DOCTORCHART_SYNTHETIC_TEMPLATE_REVIEWER"))
 	if err != nil {
@@ -147,21 +156,39 @@ func run() error {
 	if err := clinicalService.CatalogRoutes(mux); err != nil {
 		return err
 	}
-	server := &http.Server{Addr: ":" + c.Port, Handler: api.Gateway(c.GatewaySecret, api.Dispatch(mux)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
-	failures := make(chan error, 1)
-	go func() { failures <- server.ListenAndServe() }()
-	slog.Info("doctorchart listening", "port", c.Port)
+	handler := api.Gateway(c.GatewaySecret, api.Dispatch(mux))
+	newServer := func(port string, tlsConfig *tls.Config) *http.Server {
+		return &http.Server{Addr: ":" + port, Handler: handler, TLSConfig: tlsConfig, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
+	}
+	servers := []*http.Server{newServer(c.Port, serverTLS)}
+	if c.TLSPort != "" {
+		servers = []*http.Server{newServer(c.Port, nil), newServer(c.TLSPort, serverTLS)}
+	}
+	failures := make(chan error, len(servers))
+	for _, server := range servers {
+		go func() {
+			slog.Info("doctorchart listening", "address", server.Addr, "tls", server.TLSConfig != nil)
+			if server.TLSConfig != nil {
+				failures <- server.ListenAndServeTLS("", "")
+			} else {
+				failures <- server.ListenAndServe()
+			}
+		}()
+	}
+	var result error
 	select {
 	case err := <-failures:
 		if !errors.Is(err, http.ErrServerClosed) {
-			return err
+			result = err
 		}
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdown)
 	}
-	return nil
+	shutdown, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	for _, server := range servers {
+		result = errors.Join(result, server.Shutdown(shutdown))
+	}
+	return result
 }
 func openPool(ctx context.Context, url string, maxConnections int32) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(url)

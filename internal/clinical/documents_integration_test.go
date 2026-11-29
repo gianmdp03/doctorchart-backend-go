@@ -176,7 +176,7 @@ func TestDocumentIssueAndContextualExport(t *testing.T) {
 }
 
 func TestSignaturesLifecycleAndSignedDocumentIssuance(t *testing.T) {
-	services, _ := integrityFixture(t, -1, -1)
+	services, pool := integrityFixture(t, -1, -1)
 	s := services[0]
 	p := integrityPatient(t, s)
 	mux := http.NewServeMux()
@@ -231,18 +231,27 @@ func TestSignaturesLifecycleAndSignedDocumentIssuance(t *testing.T) {
 		t.Fatalf("expected second signature not to be favorite: %v (%s)", err, w2.Body)
 	}
 
-	// 2. Check image endpoint + ETag 304.
-	imgRes := call("GET", fmt.Sprintf("/api/doctorchart/workspace/signatures/%d/image", sig2.ID), "", nil, 200)
-	etag := imgRes.Header().Get("ETag")
-	if etag == "" || imgRes.Header().Get("Content-Type") != "image/png" {
-		t.Fatalf("unexpected image headers: etag=%q ct=%q", etag, imgRes.Header().Get("Content-Type"))
-	}
-	conditional := call("GET", fmt.Sprintf("/api/doctorchart/workspace/signatures/%d/image", sig2.ID), "", map[string]string{"If-None-Match": etag}, 304)
-	for _, response := range []*httptest.ResponseRecorder{imgRes, conditional} {
-		if cache := response.Header().Get("Cache-Control"); cache != "private, no-store" {
-			t.Errorf("signature image status %d: unexpected Cache-Control %q", response.Code, cache)
+	checkPrivateImage := func(path, contentType string) {
+		t.Helper()
+		imageResponse := call("GET", path, "", nil, 200)
+		etag := imageResponse.Header().Get("ETag")
+		if etag == "" || imageResponse.Header().Get("Content-Type") != contentType || imageResponse.Body.Len() == 0 {
+			t.Fatalf("%s: unexpected image response", path)
 		}
+		conditional := map[string]string{"If-None-Match": etag}
+		notModified := call("GET", path, "", conditional, 304)
+		if notModified.Body.Len() != 0 {
+			t.Errorf("%s: 304 included an image body", path)
+		}
+		for _, response := range []*httptest.ResponseRecorder{imageResponse, notModified} {
+			if cache := response.Header().Get("Cache-Control"); cache != "private, no-store" {
+				t.Errorf("%s: status %d: unexpected Cache-Control %q", path, response.Code, cache)
+			}
+		}
+		conditional["X-User-Id"] = "integrity-other"
+		call("GET", path, "", conditional, 404)
 	}
+	checkPrivateImage(fmt.Sprintf("/api/doctorchart/workspace/signatures/%d/image", sig2.ID), "image/png")
 
 	// 3. Create prescription and issue with default, explicit second signature, and none.
 	rxW := call("POST", fmt.Sprintf("/api/doctorchart/patients/%d/prescriptions?specialtyContextId=%d", p.ID, p.ContextID),
@@ -296,4 +305,22 @@ func TestSignaturesLifecycleAndSignedDocumentIssuance(t *testing.T) {
 	if !bytes.Equal(reprint, pdfDefault) {
 		t.Fatal("deleting signature altered previously issued immutable PDF")
 	}
+
+	// Seed a 16x16 WebP so this download regression needs no converter.
+	logoWebP, err := base64.StdEncoding.DecodeString("UklGRhwAAABXRUJQVlA4TBAAAAAvD8ADAAcQ/e9//wMR0f8A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logoPNG bytes.Buffer
+	if err := png.Encode(&logoPNG, image.NewNRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	tag, err := pool.Exec(t.Context(), `INSERT INTO doctor_clinic_logos
+		(workspace_id, image_webp, image_png, image_width, image_height, sha256)
+		SELECT id, $1, $2, 16, 16, encode(sha256($1), 'hex')
+		FROM doctor_workspaces WHERE user_id = 'integrity-owner'`, logoWebP, logoPNG.Bytes())
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("seed clinic logo: rows=%d, error=%v", tag.RowsAffected(), err)
+	}
+	checkPrivateImage("/api/doctorchart/workspace/logo", "image/webp")
 }

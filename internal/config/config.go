@@ -20,6 +20,9 @@ import (
 type Config struct {
 	Notifications         notifications.Config
 	Port                  string
+	TLSCertFile           string
+	TLSKeyFile            string
+	TLSPort               string
 	DatabaseURL           string
 	MediaDatabaseURL      string
 	GatewaySecret         string
@@ -73,6 +76,9 @@ func Load() (Config, error) {
 		values[item[0]] = get(item[0], item[1], item[2])
 	}
 	c := Config{Port: values["server.port"], GatewaySecret: values["app.security.gateway-secret"], BillingSecret: values["services.billing.shared-secret"], BillingURL: values["services.billing.url"]}
+	c.TLSCertFile = get("server.tls.cert-file", "DOCTORCHART_TLS_CERT_FILE", "")
+	c.TLSKeyFile = get("server.tls.key-file", "DOCTORCHART_TLS_KEY_FILE", "")
+	c.TLSPort = get("server.tls.port", "DOCTORCHART_TLS_PORT", "")
 	scheduleFlag := get("features.schedules.enabled", "SCHEDULES_ENABLED", "false")
 	if scheduleFlag != "true" && scheduleFlag != "false" {
 		return c, errors.New("Configuración inválida: SCHEDULES_ENABLED debe ser true o false.")
@@ -139,6 +145,15 @@ func Load() (Config, error) {
 	port, err := strconv.Atoi(c.Port)
 	if err != nil || port < 1 || port > 65535 {
 		return c, fmt.Errorf("Configuración inválida: PORT.")
+	}
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return c, errors.New("Configuración inválida: TLS requiere el certificado y su clave.")
+	}
+	if c.TLSPort != "" {
+		tlsPort, err := strconv.Atoi(c.TLSPort)
+		if err != nil || tlsPort < 1 || tlsPort > 65535 || tlsPort == port || c.TLSCertFile == "" {
+			return c, errors.New("Configuración inválida: DOCTORCHART_TLS_PORT requiere TLS y un puerto distinto de PORT.")
+		}
 	}
 	for _, item := range []struct{ name, value string }{{"GATEWAY_SHARED_SECRET", c.GatewaySecret}, {"SERVICES_BILLING_SHARED_SECRET", c.BillingSecret}} {
 		if err := validateSharedSecret(item.name, item.value); err != nil {

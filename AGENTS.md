@@ -13,7 +13,7 @@ Ninguna versión de este backend está en producción. Cuando cambien tablas, co
 1. Editar directamente db/schema.sql, manteniéndolo como definición completa y definitiva del esquema inicial. Código y baseline evolucionan juntos.
 2. No crear migraciones incrementales, UP/DOWN, cadenas históricas ni backfills para datos que serán descartados. No conservar compatibilidad innecesaria con esquemas anteriores de desarrollo ni reintroducir las migraciones preproducción retiradas en etapa3.
 3. Actualizar consultas Go, modelos, fixtures y regresiones relacionadas. Conservar y actualizar la validación uniforme de catálogo/fingerprint, sin omitir controles ni aceptar drift recalculando hashes.
-4. Verificar creación en una base PostgreSQL17 completamente vacía, reinicios, inicialización concurrente, seeds administrados, restricciones, integridad, transacciones/rollback y operaciones reales.
+4. Verificar creación en una base PostgreSQL 19 completamente vacía, reinicios, inicialización concurrente, seeds administrados, restricciones, integridad, transacciones/rollback y operaciones reales.
 5. No modificar automáticamente bases existentes para adaptarlas. Ante incompatibilidad informar que se requiere una reinicialización autorizada, sin ejecutarla.
 
 Ejemplo de decisión: agregar una columna durante preproducción significa modificar db/schema.sql y sus lectores/escritores/pruebas; no crear un archivo incremental.

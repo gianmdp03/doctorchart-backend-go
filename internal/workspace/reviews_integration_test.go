@@ -163,7 +163,7 @@ func TestLegacyAndProvisionalTemplatesCannotUseSyntheticApprovalsOutsideLab(t *t
 	s, pool := templateContextFixture(t, false)
 	ctx := t.Context()
 	var count int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wizard_defaults WHERE published_version=1 AND published_approval_id IS NULL").Scan(&count); err != nil || count != 3 {
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM wizard_defaults WHERE published_version=1 AND published_approval_id IS NULL").Scan(&count); err != nil || count != 19 {
 		t.Fatal("initial publications not preserved", count, err)
 	}
 	var restricted bool
@@ -192,18 +192,20 @@ func TestLegacyAndProvisionalTemplatesCannotUseSyntheticApprovalsOutsideLab(t *t
 	if err != nil || len(files) != 16 {
 		t.Fatalf("expected 16 provisional artifacts, got %v: %v", files, err)
 	}
-	for _, file := range files {
+	for index, file := range files {
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var template struct {
 			Status          string
-			CreateSpecialty json.RawMessage
+			CreateSpecialty map[string]any
 		}
 		if err := json.Unmarshal(raw, &template); err != nil || template.Status != "PROVISIONAL_TEST_ONLY" {
 			t.Fatalf("provisional artifact %s: %v", file, err)
 		}
+		// The initial catalog now includes these codes. Exercise a new draft with the same template content.
+		template.CreateSpecialty["code"] = fmt.Sprintf("review_fixture_%02d", index)
 		response := request("POST", reviewRoot, fixtureReviewer, "SUPER_ADMIN", template.CreateSpecialty)
 		checkReviewResponse(t, response, 201, "")
 		var specialty struct{ ID int64 }

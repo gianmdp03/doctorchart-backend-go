@@ -1,6 +1,6 @@
 # Esquema inicial de DoctorChart
 
-`db/schema.sql` define la estructura completa de la versión 20. Contiene 55 tablas y 70 claves foráneas. El código embebe ese archivo y el bootstrap carga los seeds administrados. Las entregas históricas de M1–M6 se conservan en `docs/`.
+`db/schema.sql` define la estructura completa de la versión 20. Contiene 62 tablas y 82 claves foráneas. El código embebe ese archivo y el bootstrap carga los seeds administrados. Las entregas históricas de M1–M6 se conservan en `docs/`.
 
 ## Arranque
 
@@ -21,8 +21,8 @@ La identidad de la transacción depende del backend y de la protección de las c
 
 ## Pruebas
 
-Las suites `./db`, `./internal/bootstrap` y `./cmd/api` cubren catálogo, RLS, reinicio, concurrencia, rollback y seeds. Usá PostgreSQL descartable con los dos roles provisionados. El comando `go-gates` de `ops/testing/specialty-m6-lab.mjs` configura las conexiones y las contraseñas sintéticas de ambos roles para la suite Go completa.
+La validación obligatoria usa PostgreSQL 19 en un clúster descartable con los dos roles provisionados. Las suites `./db`, `./internal/bootstrap` y `./cmd/api` cubren catálogo, RLS, reinicio, concurrencia, rollback y seeds. En Linux, usá `BASELINE_TEST_ADMIN_DSN` apuntando a `127.0.0.1:55470/postgres` con el usuario sintético `migration_fixture`. Creá las bases descartables `doctorchart_schema_test` y `doctorchart_startup_test` y configurá `DOCTORCHART_SCHEMA_TEST_DATABASE_URL`, `DOCTORCHART_STARTUP_TEST_DATABASE_URL`, `DOCTORCHART_TEST_APP_PASSWORD` y `DOCTORCHART_TEST_MEDIA_PASSWORD`. Ejecutá `go test -count=1 ./db ./internal/bootstrap ./cmd/api`. Cada suite que usa una base adicional indica su variable de entorno cuando omite la prueba.
 
-Validación del 11/11/2026 en Docker Linux con Go 1.27.3: compilación, vet y suite completa en PostgreSQL 18; suite con detector de carreras en PostgreSQL 17 y repetición final de las suites de base y clínica tras ajustar el permiso de bloqueo de la cola. La prueba de navegador completó 17 recorridos y 90 solicitudes con tres especialidades, descargas autorizadas, rechazos cruzados y entrega de todos los eventos de medios. Auth y Billing fueron adaptadores locales. La regresión de adjuntos usa los dos logins restringidos, una conexión por pool y verifica borrado, retención y recuperación. Una instancia con un esquema anterior requiere una reinicialización autorizada para activar la versión 16.
+El laboratorio histórico `ops/testing/specialty-m6-lab.mjs` conserva los escenarios de PostgreSQL 17 y 18. La validación del 11/11/2026 en Docker Linux con Go 1.27.3 incluyó una suite con detector de carreras en PostgreSQL 17, la suite completa en PostgreSQL 18 y 17 recorridos de navegador. La regresión de adjuntos usa los dos logins restringidos, una conexión por pool y verifica borrado, retención y recuperación.
 
 La [guía local de Windows](../ops/local/README.md) indica cómo arrancar y detener la instancia persistente.

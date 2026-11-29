@@ -1,0 +1,93 @@
+name: Go and PostgreSQL security checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PGPASSWORD: synthetic-cluster-password
+      BASELINE_TEST_ADMIN_DSN: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/postgres?sslmode=disable
+      DOCTORCHART_SCHEMA_TEST_DATABASE_URL: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/doctorchart_schema_test?sslmode=disable
+      DOCTORCHART_STARTUP_TEST_DATABASE_URL: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/doctorchart_startup_test?sslmode=disable
+      DOCTORCHART_INTEGRITY_TEST_DATABASE_URL: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/doctorchart_integrity_test?sslmode=disable
+      DOCTORCHART_GROWTH_TEST_DSN: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/doctorchart_growth_test?sslmode=disable
+      DOCTORCHART_CLINICS_TEST_DATABASE_URL: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/doctorchart_clinics_test?sslmode=disable
+      DOCTORCHART_FOLLOWUP_TEST_DATABASE_URL: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/doctorchart_followups_query_test?sslmode=disable
+      DOCTORCHART_ENTITLEMENTS_TEST_DATABASE_URL: postgres://migration_fixture:synthetic-cluster-password@127.0.0.1:55470/doctorchart_entitlements_test?sslmode=disable
+      DOCTORCHART_TEST_APP_PASSWORD: synthetic-app-password
+      DOCTORCHART_TEST_MEDIA_PASSWORD: synthetic-media-password
+      DOCTORCHART_EXPORT_TEST_DATABASE_URL: postgres://doctorchart_export_fixture:synthetic-export-password@127.0.0.1:55485/doctorchart_export?sslmode=disable
+    services:
+      postgres:
+        image: postgres@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60
+        env:
+          POSTGRES_USER: migration_fixture
+          POSTGRES_PASSWORD: synthetic-cluster-password
+          POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
+        ports: ['127.0.0.1:55470:5432']
+        options: --health-cmd "pg_isready -U migration_fixture -d postgres" --health-interval 2s --health-timeout 3s --health-retries 20
+      postgres-export:
+        image: postgres@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60
+        env:
+          POSTGRES_USER: doctorchart_export_fixture
+          POSTGRES_PASSWORD: synthetic-export-password
+          POSTGRES_DB: doctorchart_export
+          POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
+        ports: ['127.0.0.1:55485:5432']
+        options: --health-cmd "pg_isready -U doctorchart_export_fixture -d doctorchart_export" --health-interval 2s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: doctorchart-backend-go
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check read-only media checkout credential
+        env:
+          MEDIA_REPO_KEY: ${{ secrets.DOCTORCHART_CI_MEDIA_READ_SSH_KEY }}
+        run: |
+          if [ -z "$MEDIA_REPO_KEY" ]; then
+            echo "::error::Configure DOCTORCHART_CI_MEDIA_READ_SSH_KEY with a read-only deploy key for the private media repo."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: gianmdp03/bycode-image-email-service-go
+          ref: 18a9b4db81a69702e00a1bb45222e3b4663b8faa
+          path: bycode-image-email-service-go
+          persist-credentials: false
+          ssh-key: ${{ secrets.DOCTORCHART_CI_MEDIA_READ_SSH_KEY }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: doctorchart-backend-go/go.mod
+          cache-dependency-path: |
+            doctorchart-backend-go/go.sum
+            bycode-image-email-service-go/pkg/media/go.sum
+      - name: Provision synthetic databases
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          version=$(docker exec "$PG_CONTAINER" psql -XAt -U migration_fixture -d postgres -c "SELECT current_setting('server_version_num')::integer / 10000")
+          test "$version" = 19
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U migration_fixture -d postgres <<'SQL'
+          CREATE ROLE doctorchart_app LOGIN PASSWORD 'synthetic-app-password';
+          CREATE ROLE doctorchart_media LOGIN PASSWORD 'synthetic-media-password';
+          CREATE DATABASE doctorchart_schema_test;
+          CREATE DATABASE doctorchart_startup_test;
+          CREATE DATABASE doctorchart_integrity_test;
+          CREATE DATABASE doctorchart_growth_test;
+          CREATE DATABASE doctorchart_clinics_test;
+          CREATE DATABASE doctorchart_followups_query_test;
+          CREATE DATABASE doctorchart_entitlements_test;
+          SQL
+      - name: Test backend and audit dependencies
+        working-directory: doctorchart-backend-go
+        run: |
+          go mod verify
+          go vet -mod=readonly ./...
+          go test -race -mod=readonly -p 1 -count=1 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...

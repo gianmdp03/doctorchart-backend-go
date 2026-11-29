@@ -149,9 +149,9 @@ UPDATE wizard_defaults SET version=9,published_version=4,draft_definition=jsonb_
 	if err := pool.QueryRow(ctx, `
 		SELECT count(*) FROM specialties s JOIN wizard_defaults w ON w.specialty_id=s.id
 		WHERE s.active AND w.published_version=1 AND w.published_definition IS NOT NULL
-		  AND w.published_approval_id IS NULL
-	`).Scan(&published); err != nil || published != 19 {
-		t.Fatalf("expected nineteen active starter specialties, got %d: %v", published, err)
+		  AND w.published_approval_id IS NULL AND lower(s.code)<>'pediatrics'
+	`).Scan(&published); err != nil || published != 18 {
+		t.Fatalf("expected eighteen restored starter specialties, got %d: %v", published, err)
 	}
 	if snapshot() != before {
 		t.Fatal("Pediatrics configuration was replaced")
@@ -245,7 +245,19 @@ func TestNewSpecialtyWizardPersonalizationLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			categories := definition["encounterForm"].(map[string]any)["categories"].([]any)
-			categories[0].(map[string]any)["enabled"] = false
+			editableKey := map[string]string{"general_medicine": "vitals", "dermatology": "lesion_evaluation"}[code]
+			var editable map[string]any
+			for _, raw := range categories {
+				category := raw.(map[string]any)
+				if category["key"] == editableKey {
+					editable = category
+					break
+				}
+			}
+			if editable == nil || editable["enabled"] != true {
+				t.Fatalf("expected enabled category %s in the specialty fixture", editableKey)
+			}
+			editable["enabled"] = false
 			// Enable an additional category where available.
 			patient := definition["patientForm"].(map[string]any)["categories"].([]any)
 			patient[len(patient)-1].(map[string]any)["enabled"] = true

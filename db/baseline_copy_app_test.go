@@ -145,8 +145,16 @@ func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
 		t.Fatal("migrated study returned different bytes")
 	}
 	booking := call("GET", "/bookings/1", owner, "", "", 200)
-	if !strings.Contains(booking.Body.String(), `"patientId":"1"`) || !strings.Contains(booking.Body.String(), `"name":"Fixture"`) {
-		t.Fatal("booking link or historical specialty snapshot changed")
+	var bookingView struct {
+		Specialty clinics.BookingSpecialty
+		PatientID json.RawMessage
+	}
+	if err := json.Unmarshal(booking.Body.Bytes(), &bookingView); err != nil || bookingView.Specialty.Name != "Fixture" || len(bookingView.PatientID) != 0 {
+		t.Fatalf("historical booking snapshot or private projection changed: %v", err)
+	}
+	var linkedPatient int64
+	if err := target.QueryRow(ctx, "SELECT patient_id FROM bookings WHERE id=1").Scan(&linkedPatient); err != nil || linkedPatient != 1 {
+		t.Fatalf("copied booking lost its patient link: %v", err)
 	}
 	call("GET", "/bookings/1", "m1-other", "", "", 404)
 	call("GET", "/clinics/1/schedule", owner, "", "", 200)

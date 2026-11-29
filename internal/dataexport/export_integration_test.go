@@ -326,21 +326,25 @@ func TestPracticeExportRoundTrip(t *testing.T) {
 			t.Fatalf("bad manifest entry %s", entry.Path)
 		}
 	}
-	if os.Getenv("DOCTORCHART_EXPORT_TEST_7ZIP") == "wsl" {
+	if mode := os.Getenv("DOCTORCHART_EXPORT_TEST_7ZIP"); mode == "local" || mode == "wsl" {
 		path := filepath.Join(t.TempDir(), "synthetic-export.zip")
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		winPath := filepath.ToSlash(path)
-		linuxPath, err := exec.Command("wsl", "-d", "Ubuntu", "--", "wslpath", "-a", winPath).CombinedOutput()
-		if err != nil {
-			t.Fatalf("convert fixture path for WSL: %v %s", err, linuxPath)
+		command, prefix := "7z", []string(nil)
+		if mode == "wsl" {
+			linuxPath, err := exec.Command("wsl", "-d", "Ubuntu", "--", "wslpath", "-a", filepath.ToSlash(path)).CombinedOutput()
+			if err != nil {
+				t.Fatalf("convert fixture path for WSL: %v %s", err, linuxPath)
+			}
+			path = strings.TrimSpace(string(linuxPath))
+			command, prefix = "wsl", []string{"-d", "Ubuntu", "--", "7z"}
 		}
-		output, err := exec.Command("wsl", "-d", "Ubuntu", "--", "7z", "t", "-p"+started.Password, strings.TrimSpace(string(linuxPath))).CombinedOutput()
+		output, err := exec.Command(command, append(prefix, "t", "-p"+started.Password, path)...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("7-Zip could not test the archive: %s", output)
 		}
-		actual, err := exec.Command("wsl", "-d", "Ubuntu", "--", "7z", "x", "-so", "-p"+started.Password, strings.TrimSpace(string(linuxPath)), fmt.Sprintf("adjuntos/estudio-%d.pdf", study)).Output()
+		actual, err := exec.Command(command, append(prefix, "x", "-so", "-p"+started.Password, path, fmt.Sprintf("adjuntos/estudio-%d.pdf", study))...).Output()
 		if err != nil || !bytes.Equal(actual, syntheticStudy) {
 			t.Fatalf("7-Zip could not extract the original attachment: %v", err)
 		}
