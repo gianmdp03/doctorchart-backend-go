@@ -60,6 +60,27 @@ func TestDefaultSpecialtyDefinitions(t *testing.T) {
 				t.Fatalf("wizard %v %s: %v", row["specialty_id"], key, err)
 			}
 			if row["specialty_id"] == float64(1) {
+				var history map[string]any
+				for _, raw := range definition["patientForm"].(map[string]any)["categories"].([]any) {
+					category := raw.(map[string]any)
+					if category["key"] == "sys_clinical_history" {
+						history = category
+						break
+					}
+				}
+				if history == nil || history["enabled"] != true || history["system"] == true {
+					t.Fatalf("Pediatrics requires an enabled, editable history category in %s", key)
+				}
+				fields := map[string]bool{}
+				for _, raw := range history["fields"].([]any) {
+					field := raw.(map[string]any)
+					fields[field["key"].(string)] = field["system"] != true && field["required"] == false
+				}
+				for _, field := range []string{"sys_allergyStatus", "sys_allergies", "sys_conditionStatus", "sys_conditions"} {
+					if !fields[field] {
+						t.Fatalf("Pediatrics must include optional, editable %s in %s", field, key)
+					}
+				}
 				continue
 			}
 			if definition["modulesConfig"].(map[string]any)["GROWTH_CHARTS"] != false {

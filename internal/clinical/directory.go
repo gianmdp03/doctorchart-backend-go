@@ -238,7 +238,11 @@ func (s *Service) ListPatients(ctx context.Context, userID string, query url.Val
 		category = pending
 	}
 	latestJoin := ` LEFT JOIN LATERAL (SELECT e.disease FROM clinical_encounters e WHERE e.patient_id=p.id AND e.annulled_at IS NULL ORDER BY e.encounter_date DESC,e.id DESC LIMIT 1) latest_enc ON true`
-	where := `$3::date IS NOT NULL AND p.user_id=$1 AND p.annulled_at IS NULL AND ($6::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$1)=1 OR p.specialty_context_id=$6) AND (lower(p.full_name) LIKE $2 ESCAPE '!' OR lower(p.national_id) LIKE $2 ESCAPE '!' OR lower(p.phone) LIKE $2 ESCAPE '!' OR p.phone=NULLIF($7, '')) AND (` + category + `) AND ($4::date IS NULL OR p.birth_date>$4::date) AND ($5::date IS NULL OR p.birth_date<=$5::date) AND ($8='' OR translate(lower(coalesce(latest_enc.disease, '')), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!')`
+	// Patient intake supplements the existing latest-consultation filter.
+	diseaseFilter := `$8='' OR translate(lower(coalesce(latest_enc.disease, '')), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!'
+		OR (p.form_values->>'sys_conditionStatus'='PRESENT' AND translate(lower(p.form_values->>'sys_conditions'), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!')
+		OR (p.form_values->>'sys_allergyStatus'='PRESENT' AND translate(lower(p.form_values->>'sys_allergies'), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!')`
+	where := `$3::date IS NOT NULL AND p.user_id=$1 AND p.annulled_at IS NULL AND ($6::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$1)=1 OR p.specialty_context_id=$6) AND (lower(p.full_name) LIKE $2 ESCAPE '!' OR lower(p.national_id) LIKE $2 ESCAPE '!' OR lower(p.phone) LIKE $2 ESCAPE '!' OR p.phone=NULLIF($7, '')) AND (` + category + `) AND ($4::date IS NULL OR p.birth_date>$4::date) AND ($5::date IS NULL OR p.birth_date<=$5::date) AND (` + diseaseFilter + `)`
 	var total int64
 	err = tx.QueryRow(ctx, "SELECT count(*) FROM patients p"+latestJoin+" WHERE "+where, userID, pattern, todayText, bounds.after, bounds.through, api.SpecialtyContextID(ctx), canonicalPhone, diseasePattern).Scan(&total)
 	if err != nil {

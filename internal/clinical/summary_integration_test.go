@@ -86,12 +86,11 @@ func TestSummaryDerivesHistoryFromPatientAndEncounters(t *testing.T) {
 	services, pool := integrityFixture(t, 100, 100)
 	s := services[0]
 	ctx := context.Background()
-	// Clinical history is now an explicit specialty choice, not a forced block.
+	// Pediatrics includes history in patient intake. Enable it in the encounter for this test.
 	if _, err := pool.Exec(ctx, `WITH history AS (
  SELECT w.published_definition->'patientForm'->'categories'->1 AS category
  FROM wizard_defaults w JOIN specialties s ON s.id=w.specialty_id WHERE s.code='general_medicine'
-) UPDATE doctor_specialty_contexts SET definition=jsonb_set(jsonb_set(definition,
- '{patientForm,categories}',(definition->'patientForm'->'categories') || jsonb_build_array(history.category)),
+) UPDATE doctor_specialty_contexts SET definition=jsonb_set(definition,
  '{encounterForm,categories}',(definition->'encounterForm'->'categories') || jsonb_build_array(history.category))
  FROM history WHERE workspace_id=(SELECT id FROM doctor_workspaces WHERE user_id='integrity-owner')`); err != nil {
 		t.Fatal(err)

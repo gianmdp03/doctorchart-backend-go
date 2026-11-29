@@ -14,7 +14,13 @@ func TestListPatientsFilterByLatestEncounterDisease(t *testing.T) {
 	ctx := t.Context()
 	owner := api.Identity{UserID: "integrity-owner", Plan: "BASIC"}
 
-	pA, err := svc.CreatePatient(ctx, owner, integrityPatientRequest())
+	reqA := integrityPatientRequest()
+	values := reqA["values"].(map[string]any)
+	values["sys_conditionStatus"] = "PRESENT"
+	values["sys_conditions"] = "Asma alérgica"
+	values["sys_allergyStatus"] = "PRESENT"
+	values["sys_allergies"] = "Picadura de abeja"
+	pA, err := svc.CreatePatient(ctx, owner, reqA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,4 +70,15 @@ func TestListPatientsFilterByLatestEncounterDisease(t *testing.T) {
 	if items[0].LastEncounterDisease == nil || *items[0].LastEncounterDisease != "Bronquitis espasmódica" {
 		t.Fatalf("unexpected LastEncounterDisease: %v", items[0].LastEncounterDisease)
 	}
+	for _, query := range []string{"ASMA ALERGICA", "abeja"} {
+		response, err := svc.ListPatients(ctx, owner.UserID, url.Values{"disease": {query}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		intakeMatches := response.(map[string]any)["content"].([]PatientList)
+		if len(intakeMatches) != 1 || intakeMatches[0].ID != pA.ID {
+			t.Fatalf("query %q did not find the pediatric intake: %+v", query, intakeMatches)
+		}
+	}
+
 }
