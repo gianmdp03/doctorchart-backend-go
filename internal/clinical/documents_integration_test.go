@@ -237,7 +237,12 @@ func TestSignaturesLifecycleAndSignedDocumentIssuance(t *testing.T) {
 	if etag == "" || imgRes.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("unexpected image headers: etag=%q ct=%q", etag, imgRes.Header().Get("Content-Type"))
 	}
-	call("GET", fmt.Sprintf("/api/doctorchart/workspace/signatures/%d/image", sig2.ID), "", map[string]string{"If-None-Match": etag}, 304)
+	conditional := call("GET", fmt.Sprintf("/api/doctorchart/workspace/signatures/%d/image", sig2.ID), "", map[string]string{"If-None-Match": etag}, 304)
+	for _, response := range []*httptest.ResponseRecorder{imgRes, conditional} {
+		if cache := response.Header().Get("Cache-Control"); cache != "private, no-store" {
+			t.Errorf("signature image status %d: unexpected Cache-Control %q", response.Code, cache)
+		}
+	}
 
 	// 3. Create prescription and issue with default, explicit second signature, and none.
 	rxW := call("POST", fmt.Sprintf("/api/doctorchart/patients/%d/prescriptions?specialtyContextId=%d", p.ID, p.ContextID),

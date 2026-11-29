@@ -363,11 +363,13 @@ func renderClinicalHistoryPDF(data clinicalHistoryPDFData) ([]byte, error) {
 	pdf.SetHeaderFunc(func() {
 		if pdf.PageNo() > 1 {
 			pdf.SetY(28)
-			text(left, 260, 13, docTitle+" · "+data.Patient.FullName, "B", 8.5, accent, "L")
+			text(left, width-172, 12, docTitle+" · "+data.Patient.FullName, "B", 8.5, accent, "L")
+			titleBottom := pdf.GetY()
 			pdf.SetY(28)
-			text(right-160, 160, 13, data.GeneratedAt.In(data.Zone).Format("02/01/2006 15:04"), "", 8, muted, "R")
-			rule(left, right, 45)
-			pdf.SetY(54)
+			text(right-160, 160, 12, data.GeneratedAt.In(data.Zone).Format("02/01/2006 15:04"), "", 8, muted, "R")
+			headerBottom := max(titleBottom, pdf.GetY())
+			rule(left, right, headerBottom+4)
+			pdf.SetY(headerBottom + 13)
 		}
 	})
 	pdf.SetFooterFunc(func() {
