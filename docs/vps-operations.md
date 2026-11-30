@@ -1,6 +1,6 @@
 # Contexto de este repositorio
 
-Backend DoctorChart: servicio doctorchart, base doctorchart, puerto interno 8083. El código vigente usa `doctorchart_app` como rol restringido de ejecución. El propietario efectivo de la base y del esquema en el VPS requiere comprobación antes de operar.
+DoctorChart atiende por HTTPS en `doctorchart:8443` desde el 29/11/2026. La API y el módulo de medios usan los roles restringidos `doctorchart_app` y `doctorchart_media`. El propietario de la base es `doctorchart_owner`.
 
 # Operación del VPS ByCode
 
@@ -26,7 +26,7 @@ para ejecutar comandos. Revalidar el estado actual antes de operar.
 | --- | --- | --- | --- | --- |
 | bycode-backend-go | billing | bycode-stack-billing-1 | bycode/billing:vps | 8081 |
 | pointly-backend-go | pointly | bycode-stack-pointly-1 | bycode/pointly:vps | 8080 |
-| doctorchart-backend-go | doctorchart | bycode-stack-doctorchart-1 | bycode/doctorchart:vps | 8083 |
+| doctorchart-backend-go | doctorchart | bycode-stack-doctorchart-1 | bycode/doctorchart:<revisión> | 8443 (HTTPS) |
 | api-ai-gateway-go | gateway | bycode-stack-gateway-1 | bycode/gateway:vps | 8000 |
 | bycode-image-email-service-go | image-email | bycode-stack-image-email-1 | bycode/image-email:vps | 8080 |
 
@@ -36,7 +36,7 @@ El nombre real del repositorio es bycode-image-email-service-go.
 También existen postgres, auth, proxy y cloudflared. PostgreSQL es compartido
 entre aplicaciones y autenticación: no es un contenedor exclusivo de un producto.
 El proxy observado es Nginx y existe un túnel Cloudflare. Los puertos de aplicaciones
-son internos; no asumir que localhost:8080 o localhost:8083 del host los expone.
+son internos. Usar el dominio público desde fuera del VPS.
 
 Los frontends, Pointly Mobile y ByCode Renders no tienen un servicio ni repositorio
 confirmados en este VPS. El propietario se encarga del frontend de Pointly.
@@ -44,13 +44,13 @@ No inferir que se despliegan con Compose ni inventar una plataforma de hosting.
 
 ## PostgreSQL y variables
 
-- Versión observada: PostgreSQL 18.6.
+- Versión observada el 29/11/2026: PostgreSQL 19.0.
 - Contenedor: bycode-stack-postgres-1.
 - Publicación del puerto: 127.0.0.1:55432 hacia 5432 del contenedor.
-- Volumen compartido: postgres-data, montado en /var/lib/postgresql.
+- El volumen compartido está montado en `/var/lib/postgresql`. Identificar el volumen activo con `docker inspect` antes de operar.
 - Pointly: base pointly, propietario/usuario pointly_app.
-- DoctorChart: base doctorchart. La referencia histórica identificó `doctorchart_app` como propietario o usuario. El binario vigente exige que este rol de ejecución carezca de propiedad de tablas, creación de esquema y bypass de RLS. El laboratorio usa un propietario separado para `init-db`. La configuración efectiva del VPS queda pendiente de comprobación.
-- Ambos conectan con DATABASE_URL a postgres:5432 desde la red Docker.
+- DoctorChart usa la base `doctorchart`. El esquema `public` pertenece a `pg_database_owner`. Los roles de ejecución se conectan a `postgres:5432` con `sslmode=verify-full` y una CA interna mediante `DATABASE_URL` y `MEDIA_DATABASE_URL`.
+- Pointly conecta con `DATABASE_URL` desde la red Docker.
 - Billing usa DB_URL y puede usar DB_USERNAME/DB_PASSWORD. Su nombre de base y
   propietario productivos deben inspeccionarse, no deducirse de los defaults locales.
 - Las bases de auth y otros servicios tampoco se identifican por suposiciones.
@@ -265,7 +265,7 @@ Antes de compartir logs, revisar que no contengan datos personales o secretos.
 | Producto | Salud interna |
 | --- | --- |
 | Pointly | http://<IP-del-contenedor>:8080/readyz |
-| DoctorChart | http://<IP-del-contenedor>:8083/api/doctorchart/health |
+| DoctorChart | https://doctorchart:8443/api/doctorchart/health |
 
 La salud de Pointly responde sin cuerpo en caso exitoso. DoctorChart debe devolver
 status UP. No inventar la misma ruta para gateway, billing o image-email: consultar
@@ -275,15 +275,19 @@ túnel, dominio público ni recorridos funcionales.
 Ejemplo de consulta desde el host, sin depender de herramientas en imágenes scratch:
 
 ~~~bash
+cd /home/ubuntu/infra/bycode-stack
 doctorchart_ip="$(sudo docker inspect \
-  --format '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}' \
-  bycode-stack-doctorchart-1 | head -n 1)"
+  --format '{{(index .NetworkSettings.Networks "bycode-stack_backplane").IPAddress}}' \
+  bycode-stack-doctorchart-1)"
 curl --fail --show-error --max-time 10 \
-  "http://$doctorchart_ip:8083/api/doctorchart/health"
+  --cacert production/doctorchart-transport/backend-ca.crt \
+  --resolve "doctorchart:8443:$doctorchart_ip" \
+  https://doctorchart:8443/api/doctorchart/health
+curl --fail --show-error --max-time 10 \
+  https://api.bycode.com.ar/api/doctorchart/health
 ~~~
 
-La IP Docker es dinámica. Con varias redes, identificar la accesible desde el host;
-no persistir una IP ni publicar puertos para evitar esta comprobación.
+La IP de Docker es dinámica. El gateway valida el nombre `doctorchart` con la CA interna. Mantener los nombres DNS `doctorchart` y `postgres` en los certificados respectivos. Los certificados activos vencen el 28/05/2027. Programar su renovación antes del vencimiento y repetir la comprobación de salud y de las sesiones PostgreSQL de ambos roles mediante `pg_stat_ssl`.
 
 Para un wipe autorizado y ya completado, verificar el marcador sin exponer datos:
 
