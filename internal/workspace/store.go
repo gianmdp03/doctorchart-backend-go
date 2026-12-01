@@ -355,7 +355,11 @@ func (s *Store) Profile(ctx context.Context, userID string) (any, error) {
 
 func saveWorkspace(ctx context.Context, tx pgx.Tx, w *workspace) error {
 	if w.ID == 0 {
-		if err := tx.QueryRow(ctx, `INSERT INTO doctor_workspaces(user_id,version,created_at,updated_at) VALUES($1,0,clock_timestamp(),clock_timestamp()) RETURNING id,version,created_at`, w.UserID).Scan(&w.ID, &w.Preferences.Version, &w.Created); err != nil {
+		err := tx.QueryRow(ctx, `SELECT id,version,created_at FROM doctor_workspaces WHERE user_id=$1 FOR UPDATE`, w.UserID).Scan(&w.ID, &w.Preferences.Version, &w.Created)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `INSERT INTO doctor_workspaces(user_id,version,created_at,updated_at) VALUES($1,0,clock_timestamp(),clock_timestamp()) RETURNING id,version,created_at`, w.UserID).Scan(&w.ID, &w.Preferences.Version, &w.Created)
+		}
+		if err != nil {
 			return err
 		}
 	}
