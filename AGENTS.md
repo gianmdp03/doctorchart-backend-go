@@ -1,5 +1,5 @@
 ---
-production: false
+production: true
 ---
 
 # Política obligatoria de PostgreSQL
@@ -19,6 +19,8 @@ Ninguna versión de este backend está en producción. Cuando cambien tablas, co
 Ejemplo de decisión: agregar una columna durante preproducción significa modificar db/schema.sql y sus lectores/escritores/pruebas; no crear un archivo incremental.
 
 ## Producción (production=true)
+
+DoctorChart ya está en producción con usuarios reales (autorizado por el propietario el 01/12/2026). Todo cambio de base de datos en el backend requiere preparar una migración incremental versionada que preserve íntegramente los datos de los usuarios existentes.
 
 Desde la primera versión productiva, el baseline inicial publicado db/schema.sql es inmutable. Todo cambio estructural posterior requiere una migración incremental versionada que preserve datos; no reescribir retrospectivamente el baseline para evitarla.
 
