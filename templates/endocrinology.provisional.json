@@ -3,7 +3,7 @@
   "createSpecialty": {
     "code": "endocrinology",
     "name": "Endocrinología",
-    "description": "Plantilla provisional de consulta ambulatoria de Endocrinología para revisión profesional.",
+    "description": "Configuración inicial para la atención endocrinológica.",
     "definition": {
       "schemaVersion": 1,
       "patientForm": {

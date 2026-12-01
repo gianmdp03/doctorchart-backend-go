@@ -3,7 +3,7 @@
   "createSpecialty": {
     "code": "psychiatry",
     "name": "Psiquiatría",
-    "description": "Plantilla provisional de consulta ambulatoria de Psiquiatría para revisión profesional.",
+    "description": "Configuración inicial para la atención psiquiátrica.",
     "definition": {
       "schemaVersion": 1,
       "patientForm": {

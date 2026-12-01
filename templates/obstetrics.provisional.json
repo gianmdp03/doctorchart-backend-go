@@ -3,7 +3,7 @@
   "createSpecialty": {
     "code": "obstetrics",
     "name": "Obstetricia",
-    "description": "Plantilla provisional de consulta ambulatoria de Obstetricia para revisión profesional.",
+    "description": "Configuración inicial para la atención obstétrica.",
     "definition": {
       "schemaVersion": 1,
       "patientForm": {

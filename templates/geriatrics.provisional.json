@@ -3,7 +3,7 @@
   "createSpecialty": {
     "code": "geriatrics",
     "name": "Geriatría",
-    "description": "Plantilla provisional de consulta ambulatoria de Geriatría para revisión profesional.",
+    "description": "Configuración inicial para la atención geriátrica.",
     "definition": {
       "schemaVersion": 1,
       "patientForm": {
