@@ -67,9 +67,9 @@ const emptySQL = `SELECT NOT EXISTS(
 func catalogForMajor(major int) (string, error) {
 	switch major {
 	case 17:
-		return "af81d6b67f5738b14c98e08ecc6274bc99f9d10275b644ffec53e592119b2a9b", nil
+		return "b3dfa4c1d4bcdac7b61daba5358408cc281a5cd65c5ce475b74f8720496a68c7", nil
 	case 18, 19:
-		return "566bc3c16d437ef8954b55552769402becea9ece56965076063394e5fd4c1212", nil
+		return "ba1da24c1a261c2ecc132c470510dd60bb1801bf7c050c22baa64b9fa681a720", nil
 	default:
 		return "", fmt.Errorf("unsupported PostgreSQL major version %d; no schema changes performed", major)
 	}
