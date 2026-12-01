@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 	"github.com/syntah/doctorchart-backend-go/internal/wizard"
@@ -121,4 +122,45 @@ func (s *Store) AddContext(ctx context.Context, user string, request map[string]
 		return nil
 	})
 	return result, err
+}
+
+// DeletePendingContext removes an uncompleted specialty context and its seeded preferences/templates.
+func (s *Store) DeletePendingContext(ctx context.Context, user string, contextID int64) error {
+	if contextID <= 0 {
+		return api.Invalid("La especialidad no es válida.")
+	}
+	return s.transaction(ctx, false, func(tx pgx.Tx) error {
+		var workspaceID int64
+		var completed bool
+		err := tx.QueryRow(ctx, `
+			SELECT c.workspace_id, c.onboarding_completed
+			FROM doctor_specialty_contexts c
+			JOIN doctor_workspaces w ON w.id=c.workspace_id
+			WHERE w.user_id=$1 AND c.id=$2
+			FOR UPDATE
+		`, user, contextID).Scan(&workspaceID, &completed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return api.Failure(404, "SPECIALTY_CONTEXT_NOT_FOUND", "La especialidad no está disponible.")
+		}
+		if err != nil {
+			return err
+		}
+		if completed {
+			return api.Failure(409, "SPECIALTY_LOCKED", "No se puede eliminar una especialidad cuya configuración ya fue finalizada.")
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM doctor_encounter_templates WHERE specialty_context_id=$1 AND workspace_id=$2", contextID, workspaceID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM specialty_context_preferences WHERE specialty_context_id=$1", contextID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, "DELETE FROM doctor_specialty_contexts WHERE id=$1 AND workspace_id=$2 AND onboarding_completed=false", contextID, workspaceID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return api.Failure(404, "SPECIALTY_CONTEXT_NOT_FOUND", "La especialidad no está disponible.")
+		}
+		return nil
+	})
 }

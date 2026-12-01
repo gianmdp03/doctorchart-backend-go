@@ -2037,11 +2037,11 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO doctorchart_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.doctor_signatures, public.doctor_clinic_logos TO doctorchart_app;
 GRANT SELECT ON public.app_schema_state, public.chart_definitions, public.clinical_calculation_definitions,
     public.specialty_calculator_defaults, public.specialty_encounter_template_defaults, public.vaccination_calendars, public.vaccination_doses TO doctorchart_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.doctor_encounter_templates TO doctorchart_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.doctor_encounter_templates, public.doctor_specialty_contexts, public.specialty_context_preferences TO doctorchart_app;
 GRANT SELECT, INSERT, UPDATE ON public.booking_confirmation_access, public.booking_portal_codes, public.booking_publications, public.bookings,
     public.clinic_publications, public.clinic_schedules, public.clinics, public.doctor_calculator_preferences,
-    public.doctor_chart_configs, public.doctor_specialty_contexts, public.doctor_workspaces,
-    public.notification_outbox, public.specialties, public.specialty_context_preferences,
+    public.doctor_chart_configs, public.doctor_workspaces,
+    public.notification_outbox, public.specialties,
     public.staff_access, public.staff_accounts, public.staff_email_recovery, public.staff_invitations,
     public.staff_sessions, public.wizard_defaults TO doctorchart_app;
 GRANT SELECT, UPDATE ON public.clinic_entitlement_epoch TO doctorchart_app;

@@ -52,6 +52,13 @@ func (s *Store) Routes(mux *http.ServeMux) {
 		value, err := s.AddContext(r.Context(), api.User(r.Context()).UserID, body)
 		return value, 201, err
 	})
+	register(mux, "DELETE /api/doctorchart/workspace/contexts/{id}", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return nil, 0, err
+		}
+		return nil, 204, s.DeletePendingContext(r.Context(), api.User(r.Context()).UserID, id)
+	})
 	register(mux, "GET /api/doctorchart/specialties", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
 		values, err := s.Specialties(r.Context(), false)
 		summaries := []Summary{}
