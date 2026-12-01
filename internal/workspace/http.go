@@ -221,6 +221,22 @@ func (s *Store) Routes(mux *http.ServeMux) {
 		value, err := s.ArchiveEncounterTemplate(r.Context(), user.UserID, id, request)
 		return value, 200, err
 	})
+	register(mux, "POST /api/doctorchart/workspace/encounter-templates/{id}/select", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
+		user := api.User(r.Context())
+		if user.HasRole("STAFF") {
+			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
+		}
+		id, err := pathID(r)
+		if err != nil {
+			return nil, 0, err
+		}
+		request, err := api.Decode(w, r)
+		if err != nil {
+			return nil, 0, err
+		}
+		value, err := s.SelectEncounterTemplate(r.Context(), user.UserID, id, request)
+		return value, 200, err
+	})
 	register(mux, "POST /api/doctorchart/workspace/encounter-templates/{id}/restore", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
 		user := api.User(r.Context())
 		if user.HasRole("STAFF") {

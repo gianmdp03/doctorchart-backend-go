@@ -22,6 +22,7 @@ type EncounterTemplate struct {
 	FormDefinition    json.RawMessage `json:"formDefinition"`
 	SourceDefaultCode *string         `json:"sourceDefaultCode"`
 	DisplayOrder      int             `json:"displayOrder"`
+	Selected          bool            `json:"selected"`
 	Version           int64           `json:"version"`
 	ArchivedAt        *string         `json:"archivedAt"`
 	CreatedAt         string          `json:"createdAt"`
@@ -50,7 +51,7 @@ type ResolvedEncounterTemplate struct {
 	Version        int64
 }
 
-const encounterTemplateColumns = `id,workspace_id,specialty_context_id,name,form_definition,source_default_code,display_order,version,archived_at,created_at,updated_at`
+const encounterTemplateColumns = `id,workspace_id,specialty_context_id,name,form_definition,source_default_code,display_order,version,archived_at,created_at,updated_at,is_selected`
 
 func scanEncounterTemplate(row pgx.Row) (EncounterTemplate, error) {
 	var t EncounterTemplate
@@ -58,7 +59,7 @@ func scanEncounterTemplate(row pgx.Row) (EncounterTemplate, error) {
 	var createdAt, updatedAt time.Time
 	err := row.Scan(
 		&t.ID, &t.WorkspaceID, &t.ContextID, &t.Name, &t.FormDefinition,
-		&t.SourceDefaultCode, &t.DisplayOrder, &t.Version, &archivedAt, &createdAt, &updatedAt,
+		&t.SourceDefaultCode, &t.DisplayOrder, &t.Version, &archivedAt, &createdAt, &updatedAt, &t.Selected,
 	)
 	if err != nil {
 		return t, err
@@ -232,7 +233,22 @@ func ensureExistingContextTemplatesTx(ctx context.Context, tx pgx.Tx, w *workspa
 	return err
 }
 
+// ensureSelectedTemplateTx guarantees that a context with active templates has
+// exactly one selected template, choosing the first active one when none is set.
+func ensureSelectedTemplateTx(ctx context.Context, tx pgx.Tx, workspaceID, contextID int64) error {
+	if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 FOR UPDATE`, workspaceID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE doctor_encounter_templates SET is_selected=true
+		WHERE id=(SELECT id FROM doctor_encounter_templates WHERE specialty_context_id=$1 AND workspace_id=$2 AND archived_at IS NULL ORDER BY display_order,id LIMIT 1)
+		AND NOT EXISTS (SELECT 1 FROM doctor_encounter_templates WHERE specialty_context_id=$1 AND workspace_id=$2 AND is_selected)`, contextID, workspaceID)
+	return err
+}
+
 func readEncounterTemplatesTx(ctx context.Context, tx pgx.Tx, w *workspace) (EncounterTemplatesResponse, error) {
+	if err := ensureSelectedTemplateTx(ctx, tx, w.ID, w.ContextID); err != nil {
+		return EncounterTemplatesResponse{}, err
+	}
 	result := EncounterTemplatesResponse{
 		SpecialtyContextID: w.ContextID,
 		Specialty:          w.Specialty,
@@ -520,10 +536,17 @@ func (s *Store) ArchiveEncounterTemplate(ctx context.Context, userID string, id 
 			return api.Failure(409, "LAST_ACTIVE_TEMPLATE", "Debe quedar al menos una plantilla activa para crear historias clínicas.")
 		}
 		result, err = scanEncounterTemplate(tx.QueryRow(ctx, `UPDATE doctor_encounter_templates
-			SET archived_at=clock_timestamp(),version=version+1,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond')
+			SET archived_at=clock_timestamp(),is_selected=false,version=version+1,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond')
 			WHERE id=$1 AND specialty_context_id=$2 AND version=$3
 			RETURNING `+encounterTemplateColumns, id, w.ContextID, *expected))
-		return err
+		if err != nil {
+			return err
+		}
+		if err := ensureSelectedTemplateTx(ctx, tx, w.ID, w.ContextID); err != nil {
+			return err
+		}
+		result.Selected = false
+		return nil
 	})
 	return result, err
 }
@@ -576,6 +599,49 @@ func (s *Store) RestoreEncounterTemplate(ctx context.Context, userID string, id 
 		if isUniqueViolation(err) {
 			return api.Failure(409, "TEMPLATE_NAME_EXISTS", "Ya existe una plantilla activa con ese nombre en esta especialidad.")
 		}
+		return err
+	})
+	return result, err
+}
+
+func (s *Store) SelectEncounterTemplate(ctx context.Context, userID string, id int64, request map[string]any) (EncounterTemplate, error) {
+	var result EncounterTemplate
+	var scopeErr error
+	ctx, scopeErr = contextRequest(ctx, request)
+	if scopeErr != nil {
+		return result, scopeErr
+	}
+	if err := api.Only(request, "specialtyContextId"); err != nil {
+		return result, err
+	}
+	err := s.transaction(ctx, false, func(tx pgx.Tx) error {
+		w, err := readWorkspace(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if err := requireWorkspace(w); err != nil {
+			return err
+		}
+		if err := authorizeContext(w, request); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
+			return err
+		}
+		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
+		}
+		if err != nil {
+			return err
+		}
+		if current.ArchivedAt != nil {
+			return api.Failure(409, "ENCOUNTER_TEMPLATE_ARCHIVED", "La plantilla está archivada. Restaurala antes de seleccionarla.")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE doctor_encounter_templates SET is_selected=false WHERE specialty_context_id=$1 AND workspace_id=$2 AND is_selected AND id<>$3`, w.ContextID, w.ID, id); err != nil {
+			return err
+		}
+		result, err = scanEncounterTemplate(tx.QueryRow(ctx, `UPDATE doctor_encounter_templates SET is_selected=true WHERE id=$1 AND specialty_context_id=$2 RETURNING `+encounterTemplateColumns, id, w.ContextID))
 		return err
 	})
 	return result, err

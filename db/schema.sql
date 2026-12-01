@@ -1403,8 +1403,10 @@ CREATE TABLE public.doctor_encounter_templates (
     display_order integer DEFAULT 0 NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     archived_at timestamp with time zone,
+    is_selected boolean DEFAULT false NOT NULL,
     created_at timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp(6) with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT doctor_encounter_templates_selected_check CHECK (NOT is_selected OR archived_at IS NULL),
     CONSTRAINT doctor_encounter_templates_name_check CHECK ((char_length(btrim((name)::text)) BETWEEN 1 AND 120)),
     CONSTRAINT doctor_encounter_templates_form_check CHECK ((jsonb_typeof(form_definition) = 'object'::text)),
     CONSTRAINT doctor_encounter_templates_source_code_check CHECK (((source_default_code IS NULL) OR ((source_default_code)::text ~ '^[a-z][a-z0-9_-]{0,79}$'::text))),
@@ -1415,6 +1417,7 @@ CREATE TABLE public.doctor_encounter_templates (
 );
 
 CREATE INDEX doctor_encounter_templates_context_order_idx ON public.doctor_encounter_templates USING btree (specialty_context_id, display_order, id);
+CREATE UNIQUE INDEX doctor_encounter_templates_selected_idx ON public.doctor_encounter_templates (specialty_context_id) WHERE is_selected;
 CREATE UNIQUE INDEX doctor_encounter_templates_active_name_idx ON public.doctor_encounter_templates (specialty_context_id, lower(btrim((name)::text))) WHERE (archived_at IS NULL);
 
 CREATE TABLE public.patient_whatsapp_consultations (
