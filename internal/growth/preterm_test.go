@@ -40,8 +40,15 @@ func TestPretermLoadCatalogAndCharts(t *testing.T) {
 			if len(pt.Values) != 5 {
 				t.Fatalf("chart %s expected 5 centiles, got %d", d.ID, len(pt.Values))
 			}
-			for i := 1; i < len(pt.Values); i++ {
-				if pt.Values[i] <= pt.Values[i-1] {
+			if pt.X < d.X.Min || pt.X > d.X.Max {
+				t.Fatalf("chart %s curve point x=%.4f outside axis bounds [%.1f, %.1f]", d.ID, pt.X, d.X.Min, d.X.Max)
+			}
+			for i, v := range pt.Values {
+				if v < d.Y.Min || v > d.Y.Max {
+					t.Fatalf("chart %s curve point x=%.4f p%d=%.4f outside y bounds [%.1f, %.1f]",
+						d.ID, pt.X, pretermPercentiles[i], v, d.Y.Min, d.Y.Max)
+				}
+				if i > 0 && v <= pt.Values[i-1] {
 					t.Fatalf("chart %s non-monotone centiles at x=%.3f: %v", d.ID, pt.X, pt.Values)
 				}
 			}

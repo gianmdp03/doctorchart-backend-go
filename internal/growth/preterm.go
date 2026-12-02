@@ -188,7 +188,7 @@ func PretermCatalog() []Definition {
 	}
 	gaLt33Axis := Axis{Variable: "GESTATIONAL_AGE", Unit: "semanas", Min: 24, Max: 33, Step: 1, MinorStep: 1}
 	gaGe33Axis := Axis{Variable: "GESTATIONAL_AGE", Unit: "semanas", Min: 33, Max: 43, Step: 1, MinorStep: 1}
-	pmaAxis := Axis{Variable: "POSTMENSTRUAL_AGE", Unit: "semanas", Min: 27, Max: 64, Step: 4, MinorStep: 1}
+	pmaAxis := Axis{Variable: "POSTMENSTRUAL_AGE", Unit: "semanas", Min: 27, Max: 64, Step: 3, MinorStep: 1}
 
 	for _, sex := range []string{"MALE", "FEMALE"} {
 		sexKey, sexLabel := "girls", "Niñas"
@@ -241,7 +241,7 @@ func PretermCatalog() []Definition {
 			"Tamaño al nacer (≥33 sem) · Longitud · "+sexLabel,
 			sex,
 			gaGe33Axis,
-			Axis{Variable: "LENGTH", Unit: "cm", Min: 35, Max: 58, Step: 5, MinorStep: 1},
+			Axis{Variable: "LENGTH", Unit: "cm", Min: 35, Max: 60, Step: 5, MinorStep: 1},
 		)
 		add(
 			"preterm_nbs_ge33_head_"+sexKey,
@@ -250,7 +250,7 @@ func PretermCatalog() []Definition {
 			"Tamaño al nacer (≥33 sem) · Perímetro cefálico · "+sexLabel,
 			sex,
 			gaGe33Axis,
-			Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 25, Max: 40, Step: 2, MinorStep: 1},
+			Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 26, Max: 40, Step: 2, MinorStep: 1},
 		)
 
 		// Postnatal preterm growth (27 to 64 weeks PMA)
@@ -270,7 +270,7 @@ func PretermCatalog() []Definition {
 			"Crecimiento posnatal prematuros · Longitud · "+sexLabel,
 			sex,
 			pmaAxis,
-			Axis{Variable: "LENGTH", Unit: "cm", Min: 30, Max: 80, Step: 5, MinorStep: 1},
+			Axis{Variable: "LENGTH", Unit: "cm", Min: 25, Max: 75, Step: 5, MinorStep: 1},
 		)
 		add(
 			"preterm_png_head_"+sexKey,
