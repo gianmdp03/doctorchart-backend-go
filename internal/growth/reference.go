@@ -16,9 +16,9 @@ import (
 )
 
 // Only the validated normalized tables and provenance are loaded at runtime.
-// Original WHO workbooks remain in data/originals for reproducible offline import.
+// Original WHO/SAP publications remain in originals/ for reproducible offline import.
 //
-//go:embed data/*.csv data/manifest.json
+//go:embed data/*.csv data/manifest.json data/sap/*.csv data/sap/manifest.json
 var files embed.FS
 
 type LMS struct{ X, L, M, S float64 }
@@ -45,65 +45,80 @@ func Load() (*References, error) {
 	return loadReferences(files)
 }
 
-func loadReferences(source fs.FS) (*References, error) {
-	r := &References{tables: map[string][]LMS{}, provenance: map[string]json.RawMessage{}}
-	manifest, err := fs.ReadFile(source, "data/manifest.json")
+func loadManifestTables(source fs.FS, r *References, manifestPath, dirPrefix, label string, wantCount int) error {
+	manifest, err := fs.ReadFile(source, manifestPath)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := json.Unmarshal(manifest, &r.provenance); err != nil {
-		return nil, err
+	group := map[string]json.RawMessage{}
+	if err := json.Unmarshal(manifest, &group); err != nil {
+		return err
 	}
-	for key := range r.provenance {
-		payload, err := fs.ReadFile(source, "data/"+key+".csv")
+	if len(group) != wantCount {
+		return fmt.Errorf("%s: expected %d source tables, got %d", label, wantCount, len(group))
+	}
+	for key, rawProv := range group {
+		if _, exists := r.tables[key]; exists {
+			return fmt.Errorf("%s %s: duplicate dataset key", label, key)
+		}
+		payload, err := fs.ReadFile(source, dirPrefix+key+".csv")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var meta struct {
 			NormalizedSHA256 string `json:"normalizedSha256"`
 		}
-		if err := json.Unmarshal(r.provenance[key], &meta); err != nil {
-			return nil, err
+		if err := json.Unmarshal(rawProv, &meta); err != nil {
+			return err
 		}
 		// Git may check out CSVs with CRLF on Windows. The importer hashes LF;
 		// normalize only line endings so changes to any data still fail integrity.
 		payload = bytes.ReplaceAll(payload, []byte("\r\n"), []byte("\n"))
 		sum := sha256.Sum256(payload)
 		if meta.NormalizedSHA256 != hex.EncodeToString(sum[:]) {
-			return nil, fmt.Errorf("WHO %s: normalized checksum mismatch", key)
+			return fmt.Errorf("%s %s: normalized checksum mismatch", label, key)
 		}
 		rows, err := csv.NewReader(strings.NewReader(string(payload))).ReadAll()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if len(rows) < 2 || strings.Join(rows[0], ",") != "x,l,m,s" {
-			return nil, fmt.Errorf("WHO %s: invalid header", key)
+			return fmt.Errorf("%s %s: invalid header", label, key)
 		}
 		entries := []LMS{}
 		for _, row := range rows[1:] {
 			if len(row) != 4 {
-				return nil, fmt.Errorf("WHO %s: invalid row", key)
+				return fmt.Errorf("%s %s: invalid row", label, key)
 			}
 			v := [4]float64{}
 			for i := range v {
 				v[i], err = strconv.ParseFloat(row[i], 64)
 				if err != nil || !finite(v[i]) {
-					return nil, fmt.Errorf("WHO %s: invalid numeric parameter", key)
+					return fmt.Errorf("%s %s: invalid numeric parameter", label, key)
 				}
 			}
 			if v[2] <= 0 || v[3] <= 0 || (len(entries) > 0 && v[0] <= entries[len(entries)-1].X) {
-				return nil, fmt.Errorf("WHO %s: invalid LMS/order", key)
+				return fmt.Errorf("%s %s: invalid LMS/order", label, key)
 			}
 			entries = append(entries, LMS{v[0], v[1], v[2], v[3]})
 		}
 		r.tables[key] = entries
+		r.provenance[key] = rawProv
 	}
-	if len(r.tables) != 18 {
-		return nil, fmt.Errorf("WHO: expected 18 source tables")
+	return nil
+}
+
+func loadReferences(source fs.FS) (*References, error) {
+	r := &References{tables: map[string][]LMS{}, provenance: map[string]json.RawMessage{}}
+	if err := loadManifestTables(source, r, "data/manifest.json", "data/", "WHO", 18); err != nil {
+		return nil, err
+	}
+	if err := loadManifestTables(source, r, "data/sap/manifest.json", "data/sap/", "SAP", 2); err != nil {
+		return nil, err
 	}
 	for _, d := range Catalog() {
 		if len(r.tables[d.Dataset]) == 0 {
-			return nil, fmt.Errorf("WHO: missing %s", d.Dataset)
+			return nil, fmt.Errorf("growth: missing %s", d.Dataset)
 		}
 	}
 	return r, nil
@@ -171,9 +186,14 @@ func (p LMS) Evaluate(value float64, weightBased bool) *Evaluation {
 }
 
 var centileZ = []float64{-1.8807936081512509, -1.0364333894937898, 0, 1.0364333894937898, 1.8807936081512509}
+var sapCentileZ = []float64{-1.8807936081512509, -1.2815515655446004, 0, 1.2815515655446004, 1.8807936081512509}
 
 func (r *References) Chart(d Definition) ReferenceChart {
 	chart := ReferenceChart{Definition: d, Curves: []CurvePoint{}, Provenance: r.provenance[d.Dataset]}
+	zs := centileZ
+	if d.Reference == "SAP 2013" {
+		zs = sapCentileZ
+	}
 	for _, p := range r.tables[d.Dataset] {
 		x := p.X
 		if d.Reference == "WHO 2006" && d.X.Variable == "AGE" {
@@ -188,8 +208,8 @@ func (r *References) Chart(d Definition) ReferenceChart {
 				continue
 			}
 		}
-		values := make([]float64, 5)
-		for i, z := range centileZ {
+		values := make([]float64, len(zs))
+		for i, z := range zs {
 			values[i] = p.Value(z)
 		}
 		chart.Curves = append(chart.Curves, CurvePoint{x, values})

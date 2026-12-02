@@ -131,7 +131,7 @@ func TestGrowthHTTPPostgres(t *testing.T) {
 	request(base+"7/growth", "disabled", 403)
 	request(base+"1/growth?referenceSex=UNKNOWN", "owner", 400)
 	male := decode(base + "1/growth")
-	if male.Status != "READY" || male.ReferenceSex != "MALE" || male.SexSource != "SYSTEM_SEX" || len(male.Charts) != 10 || len(male.Observations) != 4 {
+	if male.Status != "READY" || male.ReferenceSex != "MALE" || male.SexSource != "SYSTEM_SEX" || len(male.Charts) != 11 || len(male.Observations) != 4 {
 		t.Fatalf("unexpected patient contract: %+v", male)
 	}
 	if male.Observations[0].AgeFormatted != "Recién nacido" || male.Observations[2].Date != "2025-05-09" || male.Observations[2].AgeDays != 364 || male.Observations[3].AgeDays != 731 {
@@ -158,8 +158,14 @@ func TestGrowthHTTPPostgres(t *testing.T) {
 		t.Fatal("future birth accepted")
 	}
 	for _, chart := range decode(base + "6/growth").Charts {
-		if chart.Definition.Sex != "FEMALE" || (chart.Applicable && chart.Definition.Indicator != "HEIGHT" && chart.Definition.Indicator != "BMI") {
-			t.Fatal("adolescent received invalid indicator")
+		if chart.Definition.Sex != "FEMALE" {
+			t.Fatal("adolescent received wrong sex")
+		}
+		if chart.Applicable {
+			valid := chart.Definition.Indicator == "HEIGHT" || chart.Definition.Indicator == "BMI" || (chart.Definition.Indicator == "WEIGHT" && chart.Definition.Reference == "SAP 2013")
+			if !valid {
+				t.Fatalf("adolescent received invalid applicable indicator: %+v", chart.Definition)
+			}
 		}
 	}
 	var legacy []growthMeasurement

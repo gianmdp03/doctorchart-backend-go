@@ -17,21 +17,26 @@ func references(t *testing.T) *References {
 	return r
 }
 
-func TestCatalogTwentyPDFCharts(t *testing.T) {
+func TestCatalogTwentyTwoChartsWHOAndSAP(t *testing.T) {
 	r := references(t)
 	catalog := Catalog()
-	wantIDs := []string{"wfa06_girls", "wfa06_boys", "lfa06_girls", "lfa06_boys", "hfa06_girls", "hfa06_boys", "hcfa06_boys", "hcfa06_girls", "wfa07_girls", "wfa07_boys", "hfa07_girls", "hfa07_boys", "wfl06_girls", "wfl06_boys", "wfh06_girls", "wfh06_boys", "bfa06_girls", "bfa06_boys", "bfa07_girls", "bfa07_boys"}
-	wantPages := []int{1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11}
-	if len(catalog) != 20 {
+	wantIDs := []string{"wfa06_girls", "wfa06_boys", "lfa06_girls", "lfa06_boys", "hfa06_girls", "hfa06_boys", "hcfa06_boys", "hcfa06_girls", "wfa07_girls", "wfa07_boys", "hfa07_girls", "hfa07_boys", "wfl06_girls", "wfl06_boys", "wfh06_girls", "wfh06_boys", "bfa06_girls", "bfa06_boys", "bfa07_girls", "bfa07_boys", "wfa_sap_girls", "wfa_sap_boys"}
+	wantPages := []int{1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 37, 61}
+	wantNumbers := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 7, 31}
+	if len(catalog) != 22 {
 		t.Fatalf("catalog count %d", len(catalog))
 	}
 	seen := map[string]bool{}
 	for i, d := range catalog {
-		if d.ID != wantIDs[i] || d.PDFPage != wantPages[i] || d.PDFNumber != i+1 || seen[d.ID] {
-			t.Fatalf("PDF chart %d: %+v", i+1, d)
+		if d.ID != wantIDs[i] || d.PDFPage != wantPages[i] || d.PDFNumber != wantNumbers[i] || seen[d.ID] {
+			t.Fatalf("chart %d: %+v", i+1, d)
 		}
 		seen[d.ID] = true
-		if len(d.Percentiles) != 5 || d.Percentiles[0] != 3 || d.Percentiles[1] != 15 || d.Percentiles[2] != 50 || d.Percentiles[3] != 85 || d.Percentiles[4] != 97 {
+		if d.Reference == "SAP 2013" {
+			if len(d.Percentiles) != 5 || d.Percentiles[0] != 3 || d.Percentiles[1] != 10 || d.Percentiles[2] != 50 || d.Percentiles[3] != 90 || d.Percentiles[4] != 97 {
+				t.Fatal(d.ID)
+			}
+		} else if len(d.Percentiles) != 5 || d.Percentiles[0] != 3 || d.Percentiles[1] != 15 || d.Percentiles[2] != 50 || d.Percentiles[3] != 85 || d.Percentiles[4] != 97 {
 			t.Fatal(d.ID)
 		}
 		if d.X.Variable == "LENGTH" || d.X.Variable == "HEIGHT" {
@@ -55,6 +60,39 @@ func TestCatalogTwentyPDFCharts(t *testing.T) {
 	}
 	if catalog[16].AgeMaxMonths != 24 || catalog[17].AgeMaxMonths != 60 {
 		t.Fatal("lost the PDF's girls/boys BMI discrepancy")
+	}
+}
+
+func TestSAPOfficialPublishedCentiles(t *testing.T) {
+	r := references(t)
+	payload, err := os.ReadFile("data/sap/official-centiles.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Dataset             string    `json:"dataset"`
+		X                   float64   `json:"x"`
+		Percentiles         []float64 `json:"percentiles"`
+		AllSevenPercentiles []float64 `json:"allSevenPercentiles"`
+	}
+	if err := json.Unmarshal(payload, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 48 {
+		t.Fatalf("expected 48 published SAP knots, got %d", len(cases))
+	}
+	zs7 := []float64{-1.8807936081512509, -1.2815515655446004, -0.6744897501960817, 0, 0.6744897501960817, 1.2815515655446004, 1.8807936081512509}
+	for _, c := range cases {
+		p, ok := r.At(c.Dataset, c.X)
+		if !ok {
+			t.Fatal(c.Dataset, c.X)
+		}
+		// L in Arch Argent Pediatr 2009;107:126-133 is published to 2 decimal places.
+		for i, z := range zs7 {
+			if delta := math.Abs(p.Value(z) - c.AllSevenPercentiles[i]); delta > 0.017 {
+				t.Errorf("%s x=%v idx=%d got %.4f SAP %.3f delta %.5f", c.Dataset, c.X, i, p.Value(z), c.AllSevenPercentiles[i], delta)
+			}
+		}
 	}
 }
 
@@ -115,11 +153,8 @@ func TestAgeSexSelectionAndTransitions(t *testing.T) {
 			if months >= 24 && months <= 60 && sex == "FEMALE" {
 				want = 4
 			}
-			if months >= 72 && months <= 120 {
+			if months >= 72 && months <= 228 {
 				want = 3
-			}
-			if months > 120 && months <= 228 {
-				want = 2
 			}
 			if months > 228 {
 				want = 0
@@ -137,7 +172,7 @@ func TestAgeSexSelectionAndTransitions(t *testing.T) {
 		days           int
 		indicator, ref string
 	}{
-		{730, "LENGTH", "WHO 2006"}, {731, "HEIGHT", "WHO 2006"}, {1856, "WEIGHT", "WHO 2006"}, {1857, "WEIGHT", "WHO 2007"}, {3652, "WEIGHT", "WHO 2007"},
+		{730, "LENGTH", "WHO 2006"}, {731, "HEIGHT", "WHO 2006"}, {1856, "WEIGHT", "WHO 2006"}, {1857, "WEIGHT", "WHO 2007"}, {3652, "WEIGHT", "WHO 2007"}, {3653, "WEIGHT", "SAP 2013"}, {6939, "WEIGHT", "SAP 2013"},
 	} {
 		found := false
 		for _, d := range Catalog() {
@@ -152,7 +187,7 @@ func TestAgeSexSelectionAndTransitions(t *testing.T) {
 			t.Fatal(test)
 		}
 	}
-	for _, days := range []int{-1, 3653, 6940} {
+	for _, days := range []int{-1, 6940} {
 		for _, d := range Catalog() {
 			if d.Indicator == "WEIGHT" && d.Applicable("MALE", days) {
 				t.Fatal("extrapolated age", days)
@@ -323,5 +358,43 @@ func TestAdolescentHeightCanBeEvaluatedAfterCorrectingPosition(t *testing.T) {
 	corrected := r.Point(definition, observation)
 	if corrected == nil || corrected.Evaluation == nil || corrected.Value != height || corrected.AdjustmentCm != 0 {
 		t.Fatalf("standing posture should evaluate the original height: %+v", corrected)
+	}
+}
+
+func TestSAPAdolescentWeightTrajectoryAndYoungerIsolation(t *testing.T) {
+	r := references(t)
+	w0, w5, w13 := 3.2, 18.5, 45.2
+	obs := []Observation{
+		{Source: "BIRTH", Date: "2013-01-01", AgeDays: 0, Weight: &w0},
+		{Source: "ENCOUNTER", Date: "2018-01-01", AgeDays: 1826, Weight: &w5},
+		{Source: "ENCOUNTER", Date: "2026-01-01", AgeDays: 4748, Weight: &w13},
+	}
+	// Adolescent (>10y) gets SAP 2013 applicable and plots entire 0-19y trajectory.
+	teenCharts := r.PatientCharts("FEMALE", 4748, obs)
+	var sapTeen *PatientChart
+	for i := range teenCharts {
+		if teenCharts[i].Definition.ID == "wfa_sap_girls" {
+			sapTeen = &teenCharts[i]
+		}
+		if teenCharts[i].Definition.ID == "wfa06_girls" || teenCharts[i].Definition.ID == "wfa07_girls" {
+			if teenCharts[i].Applicable {
+				t.Fatalf("WHO weight should not be applicable past 10y: %s", teenCharts[i].Definition.ID)
+			}
+		}
+	}
+	if sapTeen == nil || !sapTeen.Applicable || len(sapTeen.Points) != 3 {
+		t.Fatalf("expected SAP 0-19y weight chart with 3 longitudinal points, got %+v", sapTeen)
+	}
+	for _, pt := range sapTeen.Points {
+		if pt.Evaluation == nil || pt.Evaluation.Percentile == nil {
+			t.Fatalf("expected SAP LMS evaluation for point %+v", pt)
+		}
+	}
+	// Younger child (<=10y) keeps SAP inactive and unpopulated so WHO 2006/2007 stays isolated.
+	childCharts := r.PatientCharts("FEMALE", 1826, obs[:2])
+	for _, ch := range childCharts {
+		if ch.Definition.Reference == "SAP 2013" && (ch.Applicable || len(ch.Points) != 0) {
+			t.Fatalf("expected SAP chart inactive for 5y child, got applicable=%v points=%d", ch.Applicable, len(ch.Points))
+		}
 	}
 }

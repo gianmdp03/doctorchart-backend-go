@@ -70,13 +70,13 @@ func normalizedHeight(o Observation) (float64, float64, bool) {
 }
 
 func (r *References) Point(d Definition, o Observation) *Point {
-	if !d.Applicable(d.Sex, o.AgeDays) {
+	if !d.PointApplicable(d.Sex, o.AgeDays) {
 		return nil
 	}
 	o.Mode = ResolveMeasurementMode(o.Mode, o.AgeDays)
 	x := float64(o.AgeDays) / DaysPerMonth
 	coordinate := float64(o.AgeDays)
-	if d.Reference == "WHO 2007" {
+	if d.Reference == "WHO 2007" || d.Reference == "SAP 2013" {
 		coordinate = x
 	}
 	value := 0.0
@@ -134,7 +134,11 @@ func (r *References) Point(d Definition, o Observation) *Point {
 	p, ok := r.At(d.Dataset, coordinate)
 	point := &Point{Observation: o, X: x, Value: value, AdjustmentCm: adjustment, Note: note}
 	if !ok {
-		point.Note = "Medición fuera del dominio de la tabla OMS; sin extrapolación."
+		if d.Reference == "SAP 2013" {
+			point.Note = "Medición fuera del dominio de la tabla SAP; sin extrapolación."
+		} else {
+			point.Note = "Medición fuera del dominio de la tabla OMS; sin extrapolación."
+		}
 		return point
 	}
 	point.Evaluation = p.Evaluate(value, d.Indicator == "WEIGHT" || d.Indicator == "BMI" || d.Indicator == "WEIGHT_LENGTH" || d.Indicator == "WEIGHT_HEIGHT")
@@ -147,7 +151,33 @@ func (r *References) PatientCharts(sex string, days int, observations []Observat
 		if d.Sex != sex {
 			continue
 		}
-		chart := PatientChart{ReferenceChart: r.Chart(d), Applicable: d.Applicable(sex, days), Points: []Point{}}
+		applicable := d.Applicable(sex, days)
+		chart := PatientChart{ReferenceChart: r.Chart(d), Applicable: applicable, Points: []Point{}}
+		if d.Reference == "SAP 2013" {
+			hasOverTenObs := false
+			for _, o := range observations {
+				if d.Applicable(sex, o.AgeDays) && positive(o.Weight) {
+					hasOverTenObs = true
+					break
+				}
+			}
+			if !applicable && !hasOverTenObs {
+				charts = append(charts, chart)
+				continue
+			}
+			for _, o := range observations {
+				if !d.PointApplicable(sex, o.AgeDays) {
+					continue
+				}
+				if p := r.Point(d, o); p != nil {
+					chart.Points = append(chart.Points, *p)
+				} else {
+					chart.Omitted++
+				}
+			}
+			charts = append(charts, chart)
+			continue
+		}
 		for _, o := range observations {
 			if !d.Applicable(sex, o.AgeDays) {
 				continue

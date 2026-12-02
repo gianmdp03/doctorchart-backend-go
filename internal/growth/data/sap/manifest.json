@@ -1,0 +1,44 @@
+{
+  "wfa_sap_girls": {
+    "publisher": "Sociedad Argentina de Pediatría (SAP) · Comité Nacional de Crecimiento y Desarrollo",
+    "book": "Guía para la evaluación del crecimiento físico («Libro Verde»), 3.ª ed., 2013",
+    "bookChartNumber": 7,
+    "bookPage": 42,
+    "bookPdfPage": 37,
+    "originalStandard": "Lejarraga H, Orfila J. Arch Argent Pediatr 1987;85:209-222",
+    "lmsPaper": "Lejarraga H, del Pino M, Fano V, Caino S, Cole TJ. Arch Argent Pediatr 2009;107(2):126-133",
+    "lmsSource": {
+      "url": "https://www.scielo.org.ar/pdf/aap/v107n2/v107n2a05.pdf",
+      "sha256": "55bfd36621f1b8473525b2b4c646c27f2c3c88db314d163fd456ea5f4c1c44d9",
+      "file": "originals/sap_lejarraga_2009_lms.pdf",
+      "table": "Tabla 4",
+      "knots": 24,
+      "coordinate": "Month",
+      "rows": 229,
+      "version": "SAP 2013",
+      "retrieved": "2026-12-02"
+    },
+    "normalizedSha256": "8daa28d1c86607e10db624fc88d8b92c06b5069b0c4c2b484d8fc523054e4183"
+  },
+  "wfa_sap_boys": {
+    "publisher": "Sociedad Argentina de Pediatría (SAP) · Comité Nacional de Crecimiento y Desarrollo",
+    "book": "Guía para la evaluación del crecimiento físico («Libro Verde»), 3.ª ed., 2013",
+    "bookChartNumber": 31,
+    "bookPage": 66,
+    "bookPdfPage": 61,
+    "originalStandard": "Lejarraga H, Orfila J. Arch Argent Pediatr 1987;85:209-222",
+    "lmsPaper": "Lejarraga H, del Pino M, Fano V, Caino S, Cole TJ. Arch Argent Pediatr 2009;107(2):126-133",
+    "lmsSource": {
+      "url": "https://www.scielo.org.ar/pdf/aap/v107n2/v107n2a05.pdf",
+      "sha256": "55bfd36621f1b8473525b2b4c646c27f2c3c88db314d163fd456ea5f4c1c44d9",
+      "file": "originals/sap_lejarraga_2009_lms.pdf",
+      "table": "Tabla 3",
+      "knots": 24,
+      "coordinate": "Month",
+      "rows": 229,
+      "version": "SAP 2013",
+      "retrieved": "2026-12-02"
+    },
+    "normalizedSha256": "f163c78ecff72eb68fdb85ddde6101641557739d39fcd4e71e6eb36eb3c25b65"
+  }
+}

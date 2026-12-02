@@ -225,6 +225,23 @@ func downChartsForPatient(birthDate, sex string, observations []growth.Observati
 	return charts
 }
 
+func pdfGrowthSourceLabel(ref string) string {
+	switch ref {
+	case "WHO 2006":
+		return "Fuente: OMS 2006"
+	case "WHO 2007":
+		return "Fuente: OMS 2007"
+	case "SAP 2013":
+		return "Fuente: Libro Verde SAP 2013"
+	case "INTERGROWTH-21st":
+		return "Fuente: INTERGROWTH-21st (SAP 2020)"
+	case "Myrelid 2002 (Síndrome de Down)", "Myrelid 2002":
+		return "Fuente: Myrelid 2002 · INAN"
+	default:
+		return "Fuente: " + strings.Replace(ref, "WHO ", "OMS ", 1)
+	}
+}
+
 func renderVectorGrowthChart(pdf *fpdf.Fpdf, translate func(string) string, chart growth.PatientChart, left, width float64) {
 	const cardHeight = growthChartHeight
 	top := pdf.GetY()
@@ -238,12 +255,12 @@ func renderVectorGrowthChart(pdf *fpdf.Fpdf, translate func(string) string, char
 	pdf.SetFont("Clinical", "B", 9.5)
 	pdf.SetTextColor(pdfInk[0], pdfInk[1], pdfInk[2])
 	pdf.SetXY(left+10, top+8)
-	pdf.CellFormat(width-170, 13, translate(chart.Definition.Title), "", 0, "L", false, 0, "")
+	pdf.CellFormat(width-185, 13, translate(chart.Definition.Title), "", 0, "L", false, 0, "")
 
 	pdf.SetFont("Clinical", "", 7.5)
 	pdf.SetTextColor(pdfMuted[0], pdfMuted[1], pdfMuted[2])
-	pdf.SetXY(left+width-165, top+8)
-	pdf.CellFormat(155, 13, translate(strings.Replace(chart.Definition.Reference, "WHO ", "OMS ", 1)), "", 0, "R", false, 0, "")
+	pdf.SetXY(left+width-180, top+8)
+	pdf.CellFormat(170, 13, translate(pdfGrowthSourceLabel(chart.Definition.Reference)), "", 0, "R", false, 0, "")
 
 	plotX := left + 42
 	plotY := top + 28

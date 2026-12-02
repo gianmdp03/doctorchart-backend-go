@@ -64,6 +64,8 @@ El IMC OMS 2006 que abarca ambas etapas identifica longitud (0–2 años) y esta
 | 18 | 10 | bfa06_boys | IMC/edad | Niños | 0–5 años | 0–60 meses | 9,6–21,4 kg/m² | Revisado |
 | 19 | 10 | bfa07_girls | IMC/edad | Niñas | 5–19 años | 60–228 meses | 12–29,5 kg/m² | Revisado |
 | 20 | 11 | bfa07_boys | IMC/edad | Niños | 5–19 años | 60–228 meses | 12–30 kg/m² | Revisado |
+| 7 (SAP) | 37 | wfa_sap_girls | Peso/edad (SAP 2013) | Niñas | Nacimiento–19 años (activa >10 a 19 años) | 0–228 meses | 0–75 kg | Revisado |
+| 31 (SAP) | 61 | wfa_sap_boys | Peso/edad (SAP 2013) | Niños | Nacimiento–19 años (activa >10 a 19 años) | 0–228 meses | 0–85 kg | Revisado |
 
 Cuadrícula: edad menor de cinco años subdividida por mes; longitud/estatura por 1 cm; peso/edad escolar por mes y etiquetas trimestrales; estatura/IMC escolar por trimestre. Y usa subdivisiones de 1 kg en peso/edad, 1 cm en longitud/estatura infantil, 0,5 cm en perímetro cefálico, 5 cm en estatura escolar, 0,5 kg en peso/longitud y peso/estatura, 0,2 kg/m² en IMC infantil y 0,5 kg/m² en IMC escolar. Ambos lados del eje Y tienen etiquetas. Los años completos se distinguen de los meses dentro del año.
 
@@ -79,6 +81,7 @@ Fuentes primarias de los 18 datasets, cada uno con LMS y una tabla independiente
 - [Peso/edad 5–10 años](https://www.who.int/tools/growth-reference-data-for-5to19-years/indicators/weight-for-age-5to10-years): `wfa07`, 60 filas por sexo, meses 61–120; kg.
 - [Estatura/edad 5–19 años](https://www.who.int/tools/growth-reference-data-for-5to19-years/indicators/height-for-age): `hfa07`, 168 filas por sexo, meses 61–228; cm.
 - [IMC/edad 5–19 años](https://www.who.int/tools/growth-reference-data-for-5to19-years/indicators/bmi-for-age): `bfa07`, 168 filas por sexo, meses 61–228; kg/m².
+- [Peso/edad Nacimiento–19 años, Libro Verde SAP 2013 / LMS argentinos](https://www.scielo.org.ar/scielo.php?script=sci_arttext&pid=S0325-00752009000200005): `wfa_sap_girls` (Gráfico N.º 7, pág. PDF 37) y `wfa_sap_boys` (Gráfico N.º 31, pág. PDF 61), 229 filas mensuales (`0–228` meses, P3/P10/P50/P90/P97) a partir de Lejarraga y Orfila (*Arch Argent Pediatr* 1987;85:209-222) y parámetros LMS publicados por Lejarraga, del Pino, Fano, Caino y Cole (*Arch Argent Pediatr* 2009;107(2):126-133). Se activa automáticamente para pacientes mayores de 10 hasta 19 años, graficando toda su trayectoria ponderal entre 0 y 228 meses.
 
 `WHO 2006` identifica la familia de patrones infantiles, incluyendo indicadores adicionales publicados después de 2006, como perímetro cefálico. `WHO 2007` identifica la referencia escolar. No se mezclan con CDC. El manifiesto retiene URL exacta del archivo oficial, hoja, coordenada, filas, versión de referencia, fecha de incorporación y SHA-256 del original y del CSV. La OMS denomina `hfa-...` algunos archivos de peso escolar: se conservaron sus URL reales y se comprobó el contenido de la hoja.
 

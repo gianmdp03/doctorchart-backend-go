@@ -1,4 +1,5 @@
-// Package growth implements the WHO 2006 standards and WHO 2007 reference.
+// Package growth implements the WHO 2006 standards, WHO 2007 reference, and
+// SAP Libro Verde 2013 national Argentine weight-for-age (0-19 years) reference.
 // Scientific coordinates and values are independent of the PDF's plotting frame.
 package growth
 
@@ -79,6 +80,40 @@ func Catalog() []Definition {
 	add(10, "BMI", "IMC para la edad", "MALE", "bfa06", "AGE_APPROPRIATE", 0, 60, age(0, 60, 2), value("BMI", "kg/m²", 9.6, 21.4, 1, .2))
 	add(10, "BMI", "IMC para la edad", "FEMALE", "bfa07", "STANDING", 60, 228, age(60, 228, 3), value("BMI", "kg/m²", 12, 29.5, 2, .5))
 	add(11, "BMI", "IMC para la edad", "MALE", "bfa07", "STANDING", 60, 228, age(60, 228, 3), value("BMI", "kg/m²", 12, 30, 2, .5))
+	result = append(result,
+		Definition{
+			ID:           "wfa_sap_girls",
+			PDFNumber:    7,
+			PDFPage:      37,
+			Indicator:    "WEIGHT",
+			Title:        "Peso para la edad",
+			Sex:          "FEMALE",
+			AgeMinMonths: 0,
+			AgeMaxMonths: 228,
+			Reference:    "SAP 2013",
+			Dataset:      "wfa_sap_girls",
+			X:            Axis{"AGE", "meses", 0, 228, 12, 2},
+			Y:            value("WEIGHT", "kg", 0, 75, 5, 1),
+			Percentiles:  []int{3, 10, 50, 90, 97},
+			Source:       sourcePage("wfa_sap"),
+		},
+		Definition{
+			ID:           "wfa_sap_boys",
+			PDFNumber:    31,
+			PDFPage:      61,
+			Indicator:    "WEIGHT",
+			Title:        "Peso para la edad",
+			Sex:          "MALE",
+			AgeMinMonths: 0,
+			AgeMaxMonths: 228,
+			Reference:    "SAP 2013",
+			Dataset:      "wfa_sap_boys",
+			X:            Axis{"AGE", "meses", 0, 228, 12, 2},
+			Y:            value("WEIGHT", "kg", 0, 85, 5, 1),
+			Percentiles:  []int{3, 10, 50, 90, 97},
+			Source:       sourcePage("wfa_sap"),
+		},
+	)
 	return result
 }
 
@@ -99,6 +134,8 @@ func sourcePage(dataset string) string {
 		return "https://www.who.int/tools/growth-reference-data-for-5to19-years/indicators/height-for-age"
 	case "bfa07":
 		return "https://www.who.int/tools/growth-reference-data-for-5to19-years/indicators/bmi-for-age"
+	case "wfa_sap":
+		return "https://www.scielo.org.ar/scielo.php?script=sci_arttext&pid=S0325-00752009000200005"
 	default:
 		return "https://www.who.int/tools/growth-reference-data-for-5to19-years/indicators/weight-for-age-5to10-years"
 	}
@@ -111,6 +148,9 @@ func (d Definition) Applicable(sex string, days int) bool {
 		return false
 	}
 	months := float64(days) / DaysPerMonth
+	if d.Reference == "SAP 2013" {
+		return days > 3652 && months > 120 && months <= d.AgeMaxMonths
+	}
 	if d.Reference == "WHO 2007" {
 		return days > 1856 && months >= 61 && months <= d.AgeMaxMonths
 	}
@@ -124,4 +164,17 @@ func (d Definition) Applicable(sex string, days int) bool {
 		return days <= 730
 	}
 	return true
+}
+
+// PointApplicable reports whether an observation at days lies inside the chart's
+// scientific coordinate domain (0-19 years for the SAP longitudinal weight sheet).
+func (d Definition) PointApplicable(sex string, days int) bool {
+	if d.Reference == "SAP 2013" {
+		if d.Sex != sex || days < 0 {
+			return false
+		}
+		months := float64(days) / DaysPerMonth
+		return months >= d.AgeMinMonths && months <= d.AgeMaxMonths
+	}
+	return d.Applicable(sex, days)
 }

@@ -1,6 +1,7 @@
 package growth
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/csv"
@@ -80,6 +81,7 @@ func loadPretermReferences(source fs.FS) (*PretermReferences, error) {
 		if err := json.Unmarshal(r.provenance[key], &meta); err != nil || meta.NormalizedSHA256 == "" {
 			return nil, fmt.Errorf("missing provenance hash for %s", key)
 		}
+		payload = bytes.ReplaceAll(payload, []byte("\r\n"), []byte("\n"))
 		sum := sha256.Sum256(payload)
 		if hex.EncodeToString(sum[:]) != meta.NormalizedSHA256 {
 			return nil, fmt.Errorf("checksum mismatch for %s", key)
