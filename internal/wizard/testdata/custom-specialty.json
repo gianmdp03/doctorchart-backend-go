@@ -85,6 +85,14 @@
               "type": "TEXT",
               "required": false,
               "system": true
+            },
+            {
+              "key": "sys_insurance_affiliate",
+              "label": "Nº de afiliado",
+              "type": "TEXT",
+              "required": false,
+              "system": true,
+              "placeholder": "Ej.: 12345678/00 (opcional)"
             }
           ]
         },

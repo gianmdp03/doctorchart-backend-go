@@ -71,13 +71,13 @@ func ClinicalProjections(form, values map[string]any) map[string]any {
 		}
 		projected := map[string]any{}
 		projectValue(key, values[key], projected)
-		if target == "patient.nationalId" {
-			if dni, ok := projected[target].(string); ok {
-				dni = strings.TrimSpace(dni)
-				if dni == "" {
+		if target == "patient.nationalId" || target == "patient.insurance" || target == "patient.insurance.plan" || target == "patient.insurance.affiliate" {
+			if textVal, ok := projected[target].(string); ok {
+				textVal = strings.TrimSpace(textVal)
+				if textVal == "" {
 					continue
 				}
-				projected[target] = dni
+				projected[target] = textVal
 			}
 		}
 		result[target] = projected[target]

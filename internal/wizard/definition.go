@@ -243,7 +243,7 @@ func (v *Validator) validate(definition map[string]any, rejectCollisions bool) e
 					}
 					values[value] = true
 				}
-				if profile && contains(mandatory, key) {
+				if profile && (contains(mandatory, key) || key == AffiliateFieldKey) {
 					if !flag(data["system"]) {
 						issue(fieldPath+"/system", "INVALID_SYSTEM_FIELD")
 					}
@@ -271,7 +271,7 @@ func (v *Validator) validate(definition map[string]any, rejectCollisions bool) e
 					if !flag(data["system"]) || data["type"] != "TEXT" || flag(data["required"]) || hasVisibleWhen || !flag(category["enabled"]) {
 						issue(fieldPath+"/system", "INVALID_SYSTEM_FIELD")
 					}
-				} else if flag(data["system"]) || contains(mandatory, key) || key == "sys_disease" || (!health && (strings.HasPrefix(key, "sys_allerg") || strings.HasPrefix(key, "sys_condition") || strings.HasPrefix(key, "sys_medication") || key == "sys_historySource")) {
+				} else if flag(data["system"]) || contains(mandatory, key) || key == AffiliateFieldKey || key == "sys_disease" || (!health && (strings.HasPrefix(key, "sys_allerg") || strings.HasPrefix(key, "sys_condition") || strings.HasPrefix(key, "sys_medication") || key == "sys_historySource")) {
 					issue(fieldPath+"/system", "INVALID_SYSTEM_FIELD")
 				}
 			}
@@ -385,6 +385,9 @@ func (v *Validator) Transition(previous, next map[string]any) error {
 				}
 			}
 		}
+	}
+	if previous != nil && HasPatientAffiliateField(previous) && !HasPatientAffiliateField(next) {
+		violations = append(violations, api.FieldError{Path: "/patientForm", Code: "MISSING_PATIENT_CORE"})
 	}
 	if len(violations) > 0 {
 		return invalidDefinition(violations)

@@ -110,12 +110,38 @@ func scanPatient(row pgx.Row) (Patient, error) {
 	var p Patient
 	err := row.Scan(&p.ID, &p.Version, &p.FullName, &p.BirthDate, &p.NationalID, &p.Gender, &p.BloodType, &p.Phone, &p.Email, &p.Address, &p.Insurance, &p.Allergies, &p.Chronic, &p.Guardian, &p.Personal, &p.Family, &p.Values, &p.Results, &p.Snapshot, &p.Context, &p.WorkspaceVersion, &p.owner, &p.ContextID)
 	if err == nil {
+		err = normalizePatientSnapshot(&p)
+	}
+	if err == nil {
 		err = normalizePatientHistory(&p)
 	}
 	if err == nil {
 		err = projectPatientIdentity(&p)
 	}
 	return p, err
+}
+
+func normalizePatientSnapshot(p *Patient) error {
+	if len(p.Snapshot) == 0 || string(p.Snapshot) == "null" {
+		return nil
+	}
+	form, err := wizard.Decode(p.Snapshot)
+	if err != nil || form == nil {
+		return err
+	}
+	if wizard.HasPatientAffiliateField(map[string]any{"patientForm": form}) {
+		return nil
+	}
+	updated := wizard.EnsurePatientAffiliateField(form)
+	if !wizard.HasPatientAffiliateField(map[string]any{"patientForm": updated}) {
+		return nil
+	}
+	encoded, err := json.Marshal(updated)
+	if err != nil {
+		return err
+	}
+	p.Snapshot = encoded
+	return nil
 }
 
 // Keep current clinical fields without materializing absent values as JSON null.
@@ -290,6 +316,13 @@ func applyPatient(p *Patient, evaluation wizard.Evaluation) error {
 		p.Insurance, err = json.Marshal(insurance)
 		if err != nil {
 			return err
+		}
+	} else {
+		_, hasProvider := projections["patient.insurance"]
+		_, hasPlan := projections["patient.insurance.plan"]
+		_, hasAffiliate := projections["patient.insurance.affiliate"]
+		if hasProvider || hasPlan || hasAffiliate {
+			p.Insurance = nil
 		}
 	}
 	p.Guardian, err = json.Marshal(guardian)

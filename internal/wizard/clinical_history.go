@@ -57,6 +57,9 @@ func WithSystemHistory(raw json.RawMessage) (json.RawMessage, error) {
 	for _, section := range []string{"patientForm", "encounterForm"} {
 		if form, ok := definition[section].(map[string]any); ok {
 			updated := WithClinicalHistory(form)
+			if section == "patientForm" {
+				updated = EnsurePatientAffiliateField(updated)
+			}
 			if section == "encounterForm" {
 				updated = EnsureEncounterDiseaseField(updated)
 			}

@@ -32,6 +32,7 @@
               {"key": "sys_phone", "type": "TEXT", "label": "Teléfono", "system": true, "required": false},
               {"key": "sys_email", "type": "TEXT", "label": "Email", "system": true, "required": false},
               {"key": "sys_insurance", "type": "TEXT", "label": "Obra social / Cobertura", "system": true, "required": false},
+              {"key": "sys_insurance_affiliate", "type": "TEXT", "label": "Nº de afiliado", "system": true, "required": false, "placeholder": "Ej.: 12345678/00 (opcional)"},
               {"key": "address", "type": "TEXT", "label": "Dirección", "required": false}
             ],
             "system": true,

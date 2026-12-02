@@ -358,7 +358,7 @@ func projectValue(key string, value any, projections map[string]any) {
 		target = "patient.insurance"
 	case "sys_insurance_plan", "insurancePlan", "planName", "plan":
 		target = "patient.insurance.plan"
-	case "sys_insurance_affiliate", "sys_affiliate", "affiliateNumber", "nroAfiliado", "numeroAfiliado", "afiliado":
+	case "sys_insurance_affiliate", "sys_affiliate", "affiliateNumber", "insuranceMemberNumber", "nroAfiliado", "numeroAfiliado", "afiliado":
 		target = "patient.insurance.affiliate"
 	case "insuranceInfo":
 		data := object(value)
@@ -426,7 +426,7 @@ func historyLines(value any) any {
 }
 func minimalPatientForm() map[string]any {
 	fields := []any{}
-	for _, key := range mandatory {
+	for _, key := range append(append([]string{}, mandatory...), AffiliateFieldKey) {
 		kind := "TEXT"
 		if key == "sys_dob" {
 			kind = "DATE"
