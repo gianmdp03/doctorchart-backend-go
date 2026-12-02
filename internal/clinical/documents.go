@@ -49,19 +49,13 @@ func (s *Service) issueDocument(ctx context.Context, patientID, sourceID int64, 
 		if err := s.readPrintable(ctx, tx, owner, patientID, sourceID, encounter, &doc); err != nil {
 			return err
 		}
-		if s.workspaces != nil {
-			sig, err := s.workspaces.ResolveSignature(ctx, tx, owner, sigMode, sigID)
-			if err != nil {
-				return err
-			}
-			doc.signature = sig
-			resolvedLicense, logo, err := s.workspaces.ResolvePrintConfig(ctx, tx, owner, doc.Author.license)
-			if err != nil {
-				return err
-			}
-			doc.Author.license = resolvedLicense
-			doc.logo = logo
+		license, logo, sig, err := s.resolvePrintAssets(ctx, tx, owner, doc.Author.license, sigMode, sigID)
+		if err != nil {
+			return err
 		}
+		doc.Author.license = license
+		doc.logo = logo
+		doc.signature = sig
 		if selection == "" {
 			selection = doc.Type
 		}
@@ -161,10 +155,7 @@ func (s *Service) documentList(ctx context.Context, patient, before int64) ([]do
 		return rows.Err()
 	})
 	var next *int64
-	if len(items) > 25 {
-		items = items[:25]
-		next = &items[24].ID
-	}
+	items, next = paginateCursor(items, 25, func(d documentIssue) int64 { return d.ID })
 	return items, next, err
 }
 

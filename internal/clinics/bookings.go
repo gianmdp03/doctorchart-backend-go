@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -46,7 +47,7 @@ const latestBookingResponse = `SELECT e.after_document->>'rescheduleResponse'
 
 const bookingColumns = "b.id::text,b.clinic_id::text,b.start_at,b.end_at,b.status,b.version::text,COALESCE(b.attendee_name,b.contact_name),b.contact_name,b.contact_phone,b.created_at,b.updated_at,b.specialty_context_id::text,b.specialty_snapshot,b.clinic_snapshot,b.provenance,COALESCE((" + latestBookingResponse + "), '')"
 
-func scanBooking(row scanner) (Booking, error) {
+func scanBooking(row pgx.Row) (Booking, error) {
 	var b Booking
 	var specialty, clinic, provenance []byte
 	err := row.Scan(&b.ID, &b.ClinicID, &b.Start, &b.End, &b.Status, &b.Version, &b.AttendeeName, &b.ContactName, &b.ContactPhone, &b.CreatedAt, &b.UpdatedAt, &b.ContextID, &specialty, &clinic, &provenance, &b.RescheduleResponse)
@@ -181,7 +182,7 @@ func (s *Service) listBookings(w http.ResponseWriter, r *http.Request, user stri
 			return err
 		}
 	}
-	if size > 100 || page > 9223372036854775807/size {
+	if size > 100 || page > math.MaxInt64/size {
 		return api.Invalid("Paginación inválida.")
 	}
 	workspace, err := s.workspace(r.Context(), user)
@@ -483,9 +484,11 @@ func (s *Service) applyBooking(w http.ResponseWriter, r *http.Request, user, op 
 		return unavailable()
 	}
 	if op != "create" {
-		previous, err = ownedBooking(ctx, tx, user, previous.ID)
-		if err != nil {
-			return err
+		if staff == nil {
+			previous, err = ownedBooking(ctx, tx, user, previous.ID)
+			if err != nil {
+				return err
+			}
 		}
 		if previous.Version != request.ExpectedVersion {
 			return api.Failure(409, "VERSION_CONFLICT", "La reserva cambió. Recargá su versión antes de modificarla.")

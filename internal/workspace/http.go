@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"strconv"
@@ -176,117 +177,54 @@ func (s *Store) Routes(mux *http.ServeMux) {
 			return value, 200, err
 		})
 	}
-	register(mux, "GET /api/doctorchart/workspace/encounter-templates", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
-		value, err := s.ListEncounterTemplates(r.Context(), user.UserID)
-		return value, 200, err
+	registerOwner := func(pattern string, forbiddenMsg string, fn func(http.ResponseWriter, *http.Request, string) (any, int, error)) {
+		register(mux, pattern, func(w http.ResponseWriter, r *http.Request) (any, int, error) {
+			user := api.User(r.Context())
+			if user.HasRole("STAFF") {
+				return nil, 0, api.Failure(403, "FORBIDDEN", forbiddenMsg)
+			}
+			return fn(w, r, user.UserID)
+		})
+	}
+	const templateForbidden = "Solo el profesional titular puede administrar las plantillas de historia clínica."
+	registerOwner("GET /api/doctorchart/workspace/encounter-templates", templateForbidden, func(_ http.ResponseWriter, r *http.Request, userID string) (any, int, error) {
+		v, err := s.ListEncounterTemplates(r.Context(), userID)
+		return v, 200, err
 	})
-	register(mux, "POST /api/doctorchart/workspace/encounter-templates", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
+	registerOwner("POST /api/doctorchart/workspace/encounter-templates", templateForbidden, func(w http.ResponseWriter, r *http.Request, userID string) (any, int, error) {
 		request, err := api.Decode(w, r)
 		if err != nil {
 			return nil, 0, err
 		}
-		value, err := s.CreateEncounterTemplate(r.Context(), user.UserID, request)
-		return value, 201, err
+		v, err := s.CreateEncounterTemplate(r.Context(), userID, request)
+		return v, 201, err
 	})
-	register(mux, "PUT /api/doctorchart/workspace/encounter-templates/{id}", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
-		id, err := pathID(r)
-		if err != nil {
-			return nil, 0, err
-		}
+	registerTemplateAction := func(pattern string, call func(context.Context, string, int64, map[string]any) (EncounterTemplate, error)) {
+		registerOwner(pattern, templateForbidden, func(w http.ResponseWriter, r *http.Request, userID string) (any, int, error) {
+			id, err := pathID(r)
+			if err != nil {
+				return nil, 0, err
+			}
+			request, err := api.Decode(w, r)
+			if err != nil {
+				return nil, 0, err
+			}
+			v, err := call(r.Context(), userID, id, request)
+			return v, 200, err
+		})
+	}
+	registerTemplateAction("PUT /api/doctorchart/workspace/encounter-templates/{id}", s.UpdateEncounterTemplate)
+	registerTemplateAction("POST /api/doctorchart/workspace/encounter-templates/{id}/archive", s.ArchiveEncounterTemplate)
+	registerTemplateAction("POST /api/doctorchart/workspace/encounter-templates/{id}/select", s.SelectEncounterTemplate)
+	registerTemplateAction("POST /api/doctorchart/workspace/encounter-templates/{id}/restore", s.RestoreEncounterTemplate)
+	registerTemplateAction("POST /api/doctorchart/workspace/encounter-templates/{id}/reset-to-defaults", s.ResetEncounterTemplateToDefault)
+	registerOwner("POST /api/doctorchart/workspace/encounter-templates/import-defaults", templateForbidden, func(w http.ResponseWriter, r *http.Request, userID string) (any, int, error) {
 		request, err := api.Decode(w, r)
 		if err != nil {
 			return nil, 0, err
 		}
-		value, err := s.UpdateEncounterTemplate(r.Context(), user.UserID, id, request)
-		return value, 200, err
-	})
-	register(mux, "POST /api/doctorchart/workspace/encounter-templates/{id}/archive", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
-		id, err := pathID(r)
-		if err != nil {
-			return nil, 0, err
-		}
-		request, err := api.Decode(w, r)
-		if err != nil {
-			return nil, 0, err
-		}
-		value, err := s.ArchiveEncounterTemplate(r.Context(), user.UserID, id, request)
-		return value, 200, err
-	})
-	register(mux, "POST /api/doctorchart/workspace/encounter-templates/{id}/select", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
-		id, err := pathID(r)
-		if err != nil {
-			return nil, 0, err
-		}
-		request, err := api.Decode(w, r)
-		if err != nil {
-			return nil, 0, err
-		}
-		value, err := s.SelectEncounterTemplate(r.Context(), user.UserID, id, request)
-		return value, 200, err
-	})
-	register(mux, "POST /api/doctorchart/workspace/encounter-templates/{id}/restore", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
-		id, err := pathID(r)
-		if err != nil {
-			return nil, 0, err
-		}
-		request, err := api.Decode(w, r)
-		if err != nil {
-			return nil, 0, err
-		}
-		value, err := s.RestoreEncounterTemplate(r.Context(), user.UserID, id, request)
-		return value, 200, err
-	})
-	register(mux, "POST /api/doctorchart/workspace/encounter-templates/{id}/reset-to-defaults", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
-		id, err := pathID(r)
-		if err != nil {
-			return nil, 0, err
-		}
-		request, err := api.Decode(w, r)
-		if err != nil {
-			return nil, 0, err
-		}
-		value, err := s.ResetEncounterTemplateToDefault(r.Context(), user.UserID, id, request)
-		return value, 200, err
-	})
-	register(mux, "POST /api/doctorchart/workspace/encounter-templates/import-defaults", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede administrar las plantillas de historia clínica.")
-		}
-		request, err := api.Decode(w, r)
-		if err != nil {
-			return nil, 0, err
-		}
-		value, err := s.ImportDefaultEncounterTemplates(r.Context(), user.UserID, request)
-		return value, 200, err
+		v, err := s.ImportDefaultEncounterTemplates(r.Context(), userID, request)
+		return v, 200, err
 	})
 	register(mux, "GET /api/doctorchart/workspace/preferences", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
 		value, err := s.Preferences(r.Context(), api.User(r.Context()).UserID)
@@ -338,40 +276,41 @@ func (s *Store) Routes(mux *http.ServeMux) {
 		err = s.DeleteSignature(r.Context(), api.User(r.Context()).UserID, id)
 		return nil, 204, err
 	})
-	mux.HandleFunc("GET /api/doctorchart/workspace/signatures/{id}/image", func(w http.ResponseWriter, r *http.Request) {
+	serveAsset := func(w http.ResponseWriter, r *http.Request, contentType, filename string, fetch func() ([]byte, string, error)) {
 		if err := bindContextQuery(r); err != nil {
 			api.WriteError(w, err)
 			return
 		}
-		id, err := pathID(r)
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		pngBytes, digest, err := s.SignatureImage(r.Context(), api.User(r.Context()).UserID, id)
+		data, digest, err := fetch()
 		if err != nil {
 			api.WriteError(w, err)
 			return
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
-		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("ETag", `"`+digest+`"`)
-		http.ServeContent(w, r, "signature.png", time.Time{}, bytes.NewReader(pngBytes))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		http.ServeContent(w, r, filename, time.Time{}, bytes.NewReader(data))
+	}
+	mux.HandleFunc("GET /api/doctorchart/workspace/signatures/{id}/image", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, r, "image/png", "signature.png", func() ([]byte, string, error) {
+			id, err := pathID(r)
+			if err != nil {
+				return nil, "", err
+			}
+			return s.SignatureImage(r.Context(), api.User(r.Context()).UserID, id)
+		})
 	})
 	register(mux, "GET /api/doctorchart/workspace/print-identity", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
 		identity, err := s.GetPrintIdentity(r.Context(), api.User(r.Context()).UserID)
 		return identity, 200, err
 	})
-	register(mux, "PUT /api/doctorchart/workspace/print-identity", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede modificar la matrícula de impresión.")
-		}
+	registerOwner("PUT /api/doctorchart/workspace/print-identity", "Solo el profesional titular puede modificar la matrícula de impresión.", func(w http.ResponseWriter, r *http.Request, userID string) (any, int, error) {
 		request, err := api.Decode(w, r)
 		if err != nil {
 			return nil, 0, err
 		}
-		identity, err := s.UpdateProfessionalLicense(r.Context(), user.UserID, request)
+		identity, err := s.UpdateProfessionalLicense(r.Context(), userID, request)
 		return identity, 200, err
 	})
 	register(mux, "POST /api/doctorchart/workspace/logo", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
@@ -408,28 +347,12 @@ func (s *Store) Routes(mux *http.ServeMux) {
 		identity, err := s.UploadClinicLogo(r.Context(), user.UserID, raw)
 		return identity, 200, err
 	})
-	register(mux, "DELETE /api/doctorchart/workspace/logo", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		user := api.User(r.Context())
-		if user.HasRole("STAFF") {
-			return nil, 0, api.Failure(403, "FORBIDDEN", "Solo el profesional titular puede eliminar el logo del consultorio.")
-		}
-		err := s.DeleteClinicLogo(r.Context(), user.UserID)
-		return nil, 204, err
+	registerOwner("DELETE /api/doctorchart/workspace/logo", "Solo el profesional titular puede eliminar el logo del consultorio.", func(_ http.ResponseWriter, r *http.Request, userID string) (any, int, error) {
+		return nil, 204, s.DeleteClinicLogo(r.Context(), userID)
 	})
 	mux.HandleFunc("GET /api/doctorchart/workspace/logo", func(w http.ResponseWriter, r *http.Request) {
-		if err := bindContextQuery(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		webpBytes, digest, err := s.GetClinicLogoWebP(r.Context(), api.User(r.Context()).UserID)
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		w.Header().Set("Cache-Control", "private, no-store")
-		w.Header().Set("Content-Type", "image/webp")
-		w.Header().Set("ETag", `"`+digest+`"`)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		http.ServeContent(w, r, "clinic-logo.webp", time.Time{}, bytes.NewReader(webpBytes))
+		serveAsset(w, r, "image/webp", "clinic-logo.webp", func() ([]byte, string, error) {
+			return s.GetClinicLogoWebP(r.Context(), api.User(r.Context()).UserID)
+		})
 	})
 }

@@ -71,11 +71,7 @@ func (s *Service) exportBilling(ctx context.Context, a *archive, owner string) (
 		if err := a.add(path, func(w io.Writer) error { _, err := w.Write(avatar.Data); return err }); err != nil {
 			return time.Time{}, err
 		}
-		summary := struct {
-			Path   string `json:"path"`
-			Bytes  int64  `json:"bytes"`
-			SHA256 string `json:"sha256"`
-		}{path, avatar.Size, avatar.SHA256}
+		summary := exportFile{Path: path, Bytes: avatar.Size, SHA256: avatar.SHA256}
 		payload["avatar"], err = json.Marshal(summary)
 		if err != nil {
 			return time.Time{}, err
@@ -85,21 +81,11 @@ func (s *Service) exportBilling(ctx context.Context, a *archive, owner string) (
 		return time.Time{}, err
 	}
 	if err := a.add("lectura/facturacion.html", func(w io.Writer) error {
-		if head.Avatar == nil {
-			return writeObjectPage(w, "Cuenta y facturación", payload)
+		extra := ""
+		if head.Avatar != nil {
+			extra = `<p><a href="../adjuntos/perfil.webp">Abrir foto de perfil</a></p>`
 		}
-		if _, err := io.WriteString(w, pageStart+`<p><a href="../INDICE.html">Volver al índice</a></p><h1>Cuenta y facturación</h1><p><a href="../adjuntos/perfil.webp">Abrir foto de perfil</a></p>`); err != nil {
-			return err
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		if err := writePrettyJSON(w, raw); err != nil {
-			return err
-		}
-		_, err = io.WriteString(w, "</html>")
-		return err
+		return writeObjectPage(w, "Cuenta y facturación", extra, payload)
 	}); err != nil {
 		return time.Time{}, err
 	}

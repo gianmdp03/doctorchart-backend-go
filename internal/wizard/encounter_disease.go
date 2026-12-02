@@ -1,5 +1,7 @@
 package wizard
 
+import "maps"
+
 // EnsureEncounterDiseaseField guarantees that encounterForm includes the
 // system-locked optional "Enfermedad" field (`sys_disease`) inside an enabled category.
 func EnsureEncounterDiseaseField(form map[string]any) map[string]any {
@@ -19,10 +21,7 @@ func EnsureEncounterDiseaseField(form map[string]any) map[string]any {
 		}
 	}
 
-	next := make(map[string]any, len(form))
-	for k, v := range form {
-		next[k] = v
-	}
+	next := maps.Clone(form)
 	updatedCategories := make([]any, len(categories))
 	targetIdx := -1
 	for i, rawCategory := range categories {
@@ -54,10 +53,7 @@ func EnsureEncounterDiseaseField(form map[string]any) map[string]any {
 			updatedCategories[i] = rawCategory
 			continue
 		}
-		copiedCategory := make(map[string]any, len(category))
-		for k, v := range category {
-			copiedCategory[k] = v
-		}
+		copiedCategory := maps.Clone(category)
 		copiedCategory["enabled"] = true
 		origFields := list(category["fields"])
 		newFields := make([]any, 0, len(origFields)+1)

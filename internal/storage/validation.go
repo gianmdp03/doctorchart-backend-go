@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -64,13 +65,7 @@ func inspect(ctx context.Context, data []byte, name string) (string, error) {
 		return "", unsupported()
 	}
 	allowed := map[string][]string{"jpeg": {"jpg", "jpeg"}, "png": {"png"}, "webp": {"webp"}, "gif": {"gif"}, "bmp": {"bmp"}, "tiff": {"tif", "tiff"}}
-	valid := false
-	for _, candidate := range allowed[format] {
-		if candidate == ext {
-			valid = true
-		}
-	}
-	if !valid {
+	if !slices.Contains(allowed[format], ext) {
 		return "", unsupported()
 	}
 	if config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 40_000_000 {

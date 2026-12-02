@@ -1,6 +1,7 @@
 package clinical
 
 import (
+	"bytes"
 	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
@@ -57,9 +58,7 @@ func (c *pdfCache) get(key string, now time.Time) ([]byte, bool) {
 		return nil, false
 	}
 	c.order.MoveToFront(elem)
-	out := make([]byte, len(entry.data))
-	copy(out, entry.data)
-	return out, true
+	return bytes.Clone(entry.data), true
 }
 
 func (c *pdfCache) put(key string, data []byte, now time.Time) {
@@ -74,16 +73,14 @@ func (c *pdfCache) put(key string, data []byte, now time.Time) {
 	for (len(c.items) >= c.maxEntries || c.totalBytes+len(data) > c.maxBytes) && c.order.Len() > 0 {
 		c.removeElement(c.order.Back())
 	}
-	stored := make([]byte, len(data))
-	copy(stored, data)
 	entry := &pdfCacheEntry{
 		key:       key,
-		data:      stored,
+		data:      bytes.Clone(data),
 		expiresAt: now.Add(c.ttl),
 	}
 	elem := c.order.PushFront(entry)
 	c.items[key] = elem
-	c.totalBytes += len(stored)
+	c.totalBytes += len(entry.data)
 }
 
 func (c *pdfCache) removeElement(elem *list.Element) {

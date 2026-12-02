@@ -134,7 +134,7 @@ func (s *Service) build(ctx context.Context, exportID, owner, password string, p
 	if err := a.addJSON("datos/perfil.json", profile); err != nil {
 		return buildResult{}, err
 	}
-	if err := a.add("lectura/perfil.html", func(w io.Writer) error { return writeObjectPage(w, "Perfil", profile) }); err != nil {
+	if err := a.add("lectura/perfil.html", func(w io.Writer) error { return writeObjectPage(w, "Perfil", "", profile) }); err != nil {
 		return buildResult{}, err
 	}
 	billingCut, err := s.exportBilling(ctx, &a, owner)
@@ -207,7 +207,9 @@ func (s *Service) snapshot(ctx context.Context, a *archive, owner string, prefs 
 	if err := a.addJSON("datos/preferencias-navegador.json", prefs); err != nil {
 		return time.Time{}, nil, nil, nil, err
 	}
-	if err := a.add("lectura/preferencias-navegador.html", func(w io.Writer) error { return writeObjectPage(w, "Preferencias de este navegador", prefs) }); err != nil {
+	if err := a.add("lectura/preferencias-navegador.html", func(w io.Writer) error {
+		return writeObjectPage(w, "Preferencias de este navegador", "", prefs)
+	}); err != nil {
 		return time.Time{}, nil, nil, nil, err
 	}
 
@@ -407,12 +409,21 @@ func (s *Service) exportAttachments(ctx context.Context, a *archive, owner strin
 	return nil
 }
 
+var studyExtensions = map[string]string{
+	"application/pdf": ".pdf",
+	"image/png":       ".png",
+	"image/jpeg":      ".jpg",
+	"image/webp":      ".webp",
+	"image/gif":       ".gif",
+	"image/bmp":       ".bmp",
+	"image/tiff":      ".tiff",
+}
+
 func studyExtension(contentType string) string {
-	ext := map[string]string{"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/bmp": ".bmp", "image/tiff": ".tiff"}[contentType]
-	if ext == "" {
-		return ".bin"
+	if ext := studyExtensions[contentType]; ext != "" {
+		return ext
 	}
-	return ext
+	return ".bin"
 }
 
 const pageStart = `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>Doctor Chart</title><style>body{max-width:64rem;margin:2rem auto;padding:0 1rem;font:1rem/1.55 system-ui,sans-serif}a{color:#14525f}article{border-top:1px solid #ccc;padding:1rem 0}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}li{margin:.25rem 0}</style>`
@@ -499,9 +510,22 @@ func writeContext(ctx context.Context, tx pgx.Tx, w io.Writer, owner string, sc 
 	return err
 }
 
+var sectionTitles = map[string]string{
+	"fichas":             "Fichas",
+	"consultas":          "Consultas",
+	"estudios":           "Estudios y adjuntos",
+	"recetas-y-ordenes":  "Recetas y órdenes",
+	"vacunas":            "Vacunas",
+	"emisiones":          "Documentos emitidos",
+	"consultas-whatsapp": "Consultas por WhatsApp",
+	"resumenes-hc":       "Resúmenes de historia clínica",
+	"especialidades":     "Especialidades, wizards y borradores",
+	"calculos":           "Cálculos",
+	"auditoria-accesos":  "Auditoría de accesos",
+}
+
 func sectionTitle(name string) string {
-	titles := map[string]string{"fichas": "Fichas", "consultas": "Consultas", "estudios": "Estudios y adjuntos", "recetas-y-ordenes": "Recetas y órdenes", "vacunas": "Vacunas", "emisiones": "Documentos emitidos", "consultas-whatsapp": "Consultas por WhatsApp", "resumenes-hc": "Resúmenes de historia clínica", "especialidades": "Especialidades, wizards y borradores", "calculos": "Cálculos", "auditoria-accesos": "Auditoría de accesos"}
-	if title := titles[name]; title != "" {
+	if title := sectionTitles[name]; title != "" {
 		return title
 	}
 	title := strings.ReplaceAll(name, "-", " ")
@@ -570,19 +594,16 @@ func writeRecord(w io.Writer, row []byte, up, table string) error {
 		return err
 	}
 	label := summary.Name
-	if table == "clinical_encounters" {
+	switch table {
+	case "clinical_encounters":
 		label = strings.TrimSpace(summary.When + " " + summary.Complaint)
-	}
-	if table == "patient_medical_studies" {
+	case "patient_medical_studies":
 		label = summary.Study
-	}
-	if table == "clinical_document_issues" {
+	case "clinical_document_issues":
 		label = summary.Code
-	}
-	if table == "patient_whatsapp_consultations" {
+	case "patient_whatsapp_consultations":
 		label = strings.TrimSpace("Consulta por WhatsApp " + summary.ConsultedAt)
-	}
-	if table == "patient_clinical_summaries" {
+	case "patient_clinical_summaries":
 		label = strings.TrimSpace("Resumen de historia clínica " + summary.Label)
 	}
 	if label == "" {
@@ -668,8 +689,8 @@ func writePrettyJSON(w io.Writer, raw []byte) error {
 	return err
 }
 
-func writeObjectPage(w io.Writer, title string, object any) error {
-	if _, err := fmt.Fprintf(w, `%s<p><a href="../INDICE.html">Volver al índice</a></p><h1>%s</h1>`, pageStart, title); err != nil {
+func writeObjectPage(w io.Writer, title, extraHTML string, object any) error {
+	if _, err := fmt.Fprintf(w, `%s<p><a href="../INDICE.html">Volver al índice</a></p><h1>%s</h1>%s`, pageStart, title, extraHTML); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(object)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -56,13 +58,7 @@ func (a *staffAdmission) check(ctx context.Context, tx pgx.Tx, workspace int64, 
 	if err != nil {
 		return err
 	}
-	allowed := false
-	for _, p := range permissions {
-		if p == a.operation {
-			allowed = true
-		}
-	}
-	if !allowed {
+	if !slices.Contains(permissions, a.operation) {
 		return staffForbidden()
 	}
 	clinics := []string{}
@@ -236,7 +232,7 @@ func (s *Service) staffBookings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	if size > 100 || page > 9223372036854775807/size {
+	if size > 100 || page > math.MaxInt64/size {
 		return api.Invalid("Paginación inválida.")
 	}
 	tx, err := s.staffReadTx(r, a)

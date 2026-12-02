@@ -203,6 +203,21 @@ func (s *Store) SignatureImage(ctx context.Context, userID string, id int64) ([]
 	return pngBytes, digest, err
 }
 
+func decodeAndSanitizeSignature(rawImg string) ([]byte, int, int, string, error) {
+	decoded, err := decodeSignatureImageField(rawImg)
+	if err != nil {
+		return nil, 0, 0, "", err
+	}
+	return sanitizeSignaturePNG(decoded)
+}
+
+func clearFavoriteSignatureTx(ctx context.Context, tx pgx.Tx, workspaceID, excludeID int64) error {
+	_, err := tx.Exec(ctx, `UPDATE doctor_signatures
+		SET is_favorite = false, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
+		WHERE workspace_id = $1 AND is_favorite = true AND ($2::bigint = 0 OR id <> $2)`, workspaceID, excludeID)
+	return err
+}
+
 // CreateSignature validates and stores a new handwritten signature for the doctor's workspace.
 func (s *Store) CreateSignature(ctx context.Context, userID string, request map[string]any) (SignatureSummary, error) {
 	var created SignatureSummary
@@ -221,11 +236,7 @@ func (s *Store) CreateSignature(ctx context.Context, userID string, request map[
 	if !ok {
 		return created, api.Failure(400, "INVALID_SIGNATURE_IMAGE", "La imagen de la firma es obligatoria.")
 	}
-	decoded, err := decodeSignatureImageField(rawImg)
-	if err != nil {
-		return created, err
-	}
-	cleanPNG, width, height, digest, err := sanitizeSignaturePNG(decoded)
+	cleanPNG, width, height, digest, err := decodeAndSanitizeSignature(rawImg)
 	if err != nil {
 		return created, err
 	}
@@ -257,9 +268,7 @@ func (s *Store) CreateSignature(ctx context.Context, userID string, request map[
 			isFavorite = true
 		}
 		if isFavorite {
-			if _, err := tx.Exec(ctx, `UPDATE doctor_signatures
-				SET is_favorite = false, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
-				WHERE workspace_id = $1 AND is_favorite = true`, workspaceID); err != nil {
+			if err := clearFavoriteSignatureTx(ctx, tx, workspaceID, 0); err != nil {
 				return err
 			}
 		}
@@ -308,11 +317,8 @@ func (s *Store) UpdateSignature(ctx context.Context, userID string, id int64, re
 		if !ok {
 			return updated, api.Failure(400, "INVALID_SIGNATURE_IMAGE", "La imagen de la firma no es válida.")
 		}
-		decoded, err := decodeSignatureImageField(rawImg)
-		if err != nil {
-			return updated, err
-		}
-		newPNG, newWidth, newHeight, newDigest, err = sanitizeSignaturePNG(decoded)
+		var err error
+		newPNG, newWidth, newHeight, newDigest, err = decodeAndSanitizeSignature(rawImg)
 		if err != nil {
 			return updated, err
 		}
@@ -358,9 +364,7 @@ func (s *Store) UpdateSignature(ctx context.Context, userID string, id int64, re
 		}
 		if newFav != nil {
 			if *newFav && !curFav {
-				if _, err := tx.Exec(ctx, `UPDATE doctor_signatures
-					SET is_favorite = false, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
-					WHERE workspace_id = $1 AND is_favorite = true AND id <> $2`, workspaceID, id); err != nil {
+				if err := clearFavoriteSignatureTx(ctx, tx, workspaceID, id); err != nil {
 					return err
 				}
 			}

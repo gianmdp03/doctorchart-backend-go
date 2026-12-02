@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -52,21 +53,13 @@ func flag(value any) bool             { v, _ := value.(bool); return v }
 
 var mandatory = []string{"sys_firstName", "sys_lastName", "sys_dni", "sys_dob", "sys_sex", "sys_phone", "sys_email", "sys_insurance"}
 
-func contains(values []string, value string) bool {
-	for _, v := range values {
-		if v == value {
-			return true
-		}
-	}
-	return false
-}
 func genderOptions(field map[string]any) bool {
 	options, ok := field["options"].([]any)
 	if !ok {
 		return false
 	}
 	for _, option := range options {
-		if !contains([]string{"MALE", "FEMALE", "OTHER", "UNKNOWN"}, text(object(option)["value"])) {
+		if !slices.Contains([]string{"MALE", "FEMALE", "OTHER", "UNKNOWN"}, text(object(option)["value"])) {
 			return false
 		}
 	}
@@ -243,7 +236,7 @@ func (v *Validator) validate(definition map[string]any, rejectCollisions bool) e
 					}
 					values[value] = true
 				}
-				if profile && (contains(mandatory, key) || key == AffiliateFieldKey) {
+				if profile && (slices.Contains(mandatory, key) || key == AffiliateFieldKey) {
 					if !flag(data["system"]) {
 						issue(fieldPath+"/system", "INVALID_SYSTEM_FIELD")
 					}
@@ -260,7 +253,7 @@ func (v *Validator) validate(definition map[string]any, rejectCollisions bool) e
 					if key == "sys_sex" && !genderOptions(data) {
 						issue(fieldPath+"/options", "INVALID_GENDER_OPTION")
 					}
-					if contains(mandatory[:5], key) {
+					if slices.Contains(mandatory[:5], key) {
 						_, visible := data["visibleWhen"]
 						if !flag(data["required"]) || visible {
 							issue(fieldPath+"/required", "MISSING_PATIENT_CORE")
@@ -271,7 +264,7 @@ func (v *Validator) validate(definition map[string]any, rejectCollisions bool) e
 					if !flag(data["system"]) || data["type"] != "TEXT" || flag(data["required"]) || hasVisibleWhen || !flag(category["enabled"]) {
 						issue(fieldPath+"/system", "INVALID_SYSTEM_FIELD")
 					}
-				} else if flag(data["system"]) || contains(mandatory, key) || key == AffiliateFieldKey || key == "sys_disease" || (!health && (strings.HasPrefix(key, "sys_allerg") || strings.HasPrefix(key, "sys_condition") || strings.HasPrefix(key, "sys_medication") || key == "sys_historySource")) {
+				} else if flag(data["system"]) || slices.Contains(mandatory, key) || key == AffiliateFieldKey || key == "sys_disease" || (!health && (strings.HasPrefix(key, "sys_allerg") || strings.HasPrefix(key, "sys_condition") || strings.HasPrefix(key, "sys_medication") || key == "sys_historySource")) {
 					issue(fieldPath+"/system", "INVALID_SYSTEM_FIELD")
 				}
 			}

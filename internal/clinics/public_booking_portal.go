@@ -69,6 +69,19 @@ func portalDenied() error {
 	return api.Failure(403, "BOOKING_ACCESS_DENIED", "El código no es válido o venció. Revisalo o pedí uno nuevo.")
 }
 
+func (s *Service) resolvePortalIdentity(ctx context.Context, identity portalIdentity, reference string) (portalIdentity, error) {
+	if reference != "" {
+		return s.portalIdentityForReference(ctx, identity.Document, reference)
+	}
+	err := identity.normalize()
+	return identity, err
+}
+
+func isPortalDenied(err error) bool {
+	var failure *api.Error
+	return errors.As(err, &failure) && failure.Code == "BOOKING_ACCESS_DENIED"
+}
+
 var portalCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
 
 func maskedPortalEmail(email string) string {
@@ -133,11 +146,7 @@ func (s *Service) requestPortalCode(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	if req.Reference != "" {
-		req.portalIdentity, err = s.portalIdentityForReference(r.Context(), req.Document, req.Reference)
-	} else {
-		err = req.normalize()
-	}
+	req.portalIdentity, err = s.resolvePortalIdentity(r.Context(), req.portalIdentity, req.Reference)
 	if err != nil {
 		return err
 	}
@@ -188,11 +197,7 @@ func (s *Service) verifyPortalCode(w http.ResponseWriter, r *http.Request) error
 		return portalDenied()
 	}
 	var err error
-	if req.Reference != "" {
-		req.portalIdentity, err = s.portalIdentityForReference(r.Context(), req.Document, req.Reference)
-	} else {
-		err = req.normalize()
-	}
+	req.portalIdentity, err = s.resolvePortalIdentity(r.Context(), req.portalIdentity, req.Reference)
 	if err != nil {
 		return err
 	}
@@ -245,11 +250,8 @@ func (s *Service) closePortal(w http.ResponseWriter, r *http.Request) error {
 		_, err = s.pool.Exec(r.Context(), "UPDATE booking_portal_codes SET session_expires_at=clock_timestamp() WHERE id=$1 AND session_hash=$2",
 			access.RequestID, notifications.Hash(access.Session))
 	}
-	if err != nil {
-		var failure *api.Error
-		if !errors.As(err, &failure) || failure.Code != "BOOKING_ACCESS_DENIED" {
-			return err
-		}
+	if err != nil && !isPortalDenied(err) {
+		return err
 	}
 	setPortalCookie(w, "", -1)
 	w.WriteHeader(http.StatusNoContent)
@@ -348,11 +350,8 @@ func (s *Service) previewPortalBookings(w http.ResponseWriter, r *http.Request, 
 		access, err := s.portalAccess(r)
 		if err == nil && access.DocumentCountry == "AR" && access.DocumentType == "DNI" && access.Document == document {
 			verifiedEmail = access.Email
-		} else if err != nil {
-			var failure *api.Error
-			if !errors.As(err, &failure) || failure.Code != "BOOKING_ACCESS_DENIED" {
-				return err
-			}
+		} else if err != nil && !isPortalDenied(err) {
+			return err
 		}
 	}
 	rows, err := s.pool.Query(r.Context(), `SELECT jsonb_build_object('reference',p.reference,

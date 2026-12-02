@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
+	"slices"
 )
 
 var navigation = []string{"DASHBOARD", "PATIENTS", "CALCULATORS", "VACCINATION", "WIZARD"}
@@ -34,13 +35,13 @@ func experienceList(value any, key string) ([]string, error) {
 	result := []string{}
 	for _, entry := range entries {
 		v, ok := entry.(string)
-		if !ok || !contains(catalog, v) || contains(result, v) {
+		if !ok || !slices.Contains(catalog, v) || slices.Contains(result, v) {
 			return nil, invalid
 		}
 		result = append(result, v)
 	}
 	for _, v := range required {
-		if !contains(result, v) {
+		if !slices.Contains(result, v) {
 			return nil, invalid
 		}
 	}

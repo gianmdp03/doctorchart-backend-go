@@ -46,28 +46,17 @@ func (s *Service) printPDF(doc printDocument, metadata url.Values) ([]byte, erro
 			return cached, nil
 		}
 	}
-	if s.pdfLimiter != nil && !s.pdfLimiter.allow(doc.Author.UserID, now) {
-		return nil, api.Failure(429, "PDF_RATE_LIMITED", "Se generaron demasiados PDFs en pocos segundos. Esperá unos instantes y reintentá.")
+	if err := s.checkPDFRateLimit(doc.Author.UserID, now); err != nil {
+		return nil, err
 	}
 	pdf := fpdf.NewCustom(&fpdf.InitType{OrientationStr: "P", UnitStr: "pt", Size: fpdf.SizeType{Wd: 595, Ht: 842}})
-	pdf.SetMargins(42, 34, 42)
+	pdf.SetMargins(pdfPageLeft, 34, pdfPageLeft)
 	pdf.SetCellMargin(0)
 	pdf.SetAutoPageBreak(true, 42)
 
-	regular, err := clinicalFonts.ReadFile("fonts/DejaVuSansCondensed.ttf")
+	glyphFont, err := loadClinicalFonts(pdf)
 	if err != nil {
 		return nil, err
-	}
-	glyphFont, err := sfnt.Parse(regular)
-	if err != nil {
-		return nil, err
-	}
-	for style, file := range map[string]string{"": "DejaVuSansCondensed.ttf", "B": "DejaVuSansCondensed-Bold.ttf"} {
-		data, err := clinicalFonts.ReadFile("fonts/" + file)
-		if err != nil {
-			return nil, err
-		}
-		pdf.AddUTF8FontFromBytes("Clinical", style, data)
 	}
 	var contentErr error
 	var glyphBuffer sfnt.Buffer
@@ -96,11 +85,8 @@ func (s *Service) printPDF(doc printDocument, metadata url.Values) ([]byte, erro
 		return *value
 	}
 
-	const left, right, width, bottom = 42.0, 553.0, 511.0, 800.0
-	ink := [3]int{28, 43, 42}
-	muted := [3]int{74, 93, 91}
-	accent := [3]int{22, 91, 82}
-	border := [3]int{213, 222, 217}
+	const left, right, width, bottom = pdfPageLeft, pdfPageRight, pdfPageWidth, 800.0
+	ink, muted, accent, border := pdfInk, pdfMuted, pdfAccent, pdfBorder
 	font := func(style string, size float64, color [3]int) {
 		pdf.SetFont("Clinical", style, size)
 		pdf.SetTextColor(color[0], color[1], color[2])
@@ -164,22 +150,8 @@ func (s *Service) printPDF(doc printDocument, metadata url.Values) ([]byte, erro
 		authorW := width
 		logoBottom := authorStartY
 		if hasLogo {
-			lw, lh := float64(doc.logo.Width), float64(doc.logo.Height)
-			if lw <= 0 {
-				lw = 56
-			}
-			if lh <= 0 {
-				lh = 56
-			}
-			scale := min(56.0/lw, 56.0/lh)
-			drawW, drawH := lw*scale, lh*scale
-			logoName := "logo-" + doc.logo.SHA256
-			if len(logoName) > 20 {
-				logoName = logoName[:20]
-			}
-			opts := fpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
-			pdf.RegisterImageOptionsReader(logoName, opts, bytes.NewReader(doc.logo.PNG))
-			pdf.ImageOptions(logoName, right-drawW, authorStartY, drawW, drawH, false, opts, 0, "")
+			drawW, drawH := fitBox(doc.logo.Width, doc.logo.Height, 56.0, 56.0)
+			drawPDFPNG(pdf, "logo-", doc.logo.SHA256, doc.logo.PNG, right-drawW, authorStartY, drawW, drawH)
 			logoBottom = authorStartY + drawH
 			authorW = width - drawW - 16
 		}
@@ -338,15 +310,7 @@ func (s *Service) printPDF(doc printDocument, metadata url.Values) ([]byte, erro
 		if stamp != "" {
 			stamp = translate(stamp)
 		}
-		w, h := float64(doc.signature.Width), float64(doc.signature.Height)
-		if w <= 0 {
-			w = 156
-		}
-		if h <= 0 {
-			h = 54
-		}
-		scale := min(156.0/w, 54.0/h)
-		drawW, drawH := w*scale, h*scale
+		drawW, drawH := fitBox(doc.signature.Width, doc.signature.Height, 156.0, 54.0)
 		stampLines := 0
 		if stamp != "" && contentErr == nil {
 			font("", 8.5, muted)
@@ -357,13 +321,7 @@ func (s *Service) printPDF(doc printDocument, metadata url.Values) ([]byte, erro
 		pdf.Ln(16)
 		sigY := pdf.GetY()
 		sigX := (right - 182) + (182-drawW)/2
-		imgName := "sig-" + doc.signature.SHA256
-		if len(imgName) > 20 {
-			imgName = imgName[:20]
-		}
-		opts := fpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
-		pdf.RegisterImageOptionsReader(imgName, opts, bytes.NewReader(doc.signature.ImagePNG))
-		pdf.ImageOptions(imgName, sigX, sigY, drawW, drawH, false, opts, 0, "")
+		drawPDFPNG(pdf, "sig-", doc.signature.SHA256, doc.signature.ImagePNG, sigX, sigY, drawW, drawH)
 		lineY := sigY + drawH + 4
 		rule(right-182, right, lineY)
 		pdf.SetY(lineY + 5)

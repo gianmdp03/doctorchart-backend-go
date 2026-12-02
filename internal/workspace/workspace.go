@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -62,25 +63,19 @@ func normalizeStep(step string, previous, next map[string]any) (string, error) {
 	}
 	key := strings.TrimPrefix(step, "patient:")
 	newKeys := patientKeys(next, true)
-	if contains(newKeys, key) {
+	if slices.Contains(newKeys, key) {
 		return step, nil
 	}
 	oldKeys := patientKeys(previous, false)
-	index := -1
-	for i, k := range oldKeys {
-		if k == key {
-			index = i
-			break
-		}
-	}
-	if index < 0 && !contains(patientKeys(next, false), key) {
+	index := slices.Index(oldKeys, key)
+	if index < 0 && !slices.Contains(patientKeys(next, false), key) {
 		return "", api.Failure(400, "INVALID_STEP", "La categoría indicada no pertenece al wizard.")
 	}
 	if index < 0 {
 		return "encounter", nil
 	}
 	for _, k := range oldKeys[index+1:] {
-		if contains(newKeys, k) {
+		if slices.Contains(newKeys, k) {
 			return "patient:" + k, nil
 		}
 	}

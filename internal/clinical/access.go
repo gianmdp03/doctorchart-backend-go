@@ -269,9 +269,6 @@ func (s *Service) readClinicalAccess(w http.ResponseWriter, r *http.Request) {
 		}
 		return rows.Err()
 	})
-	if len(items) > 25 {
-		items = items[:25]
-		next = &items[24].ID
-	}
+	items, next = paginateCursor(items, 25, func(i accessEvent) int64 { return i.ID })
 	clinicalReply(w, map[string]any{"items": items, "nextBefore": next}, err, http.StatusOK)
 }

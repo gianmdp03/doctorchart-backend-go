@@ -113,139 +113,125 @@ type chartAttachment struct {
 	id, size         int64
 }
 
-func (s *Service) chartRows(ctx context.Context, archive *chartArchive, patient int64) (string, []chartAttachment, error) {
-	tx, err := s.beginClinicalTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+func forEachChartRow(ctx context.Context, tx pgx.Tx, name, query string, patient int64, fn func([]byte) error) error {
+	rows, err := tx.Query(ctx, query, patient)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
-	defer rollbackClinicalTx(ctx, tx)
-	if _, err := readArchivedPatient(ctx, tx, api.User(ctx).UserID, patient); err != nil {
-		return "", nil, err
-	}
-	var specialty string
-	if err := tx.QueryRow(ctx, `SELECT s.display_name FROM doctor_specialty_contexts c
-		JOIN specialties s ON s.id=c.specialty_id WHERE c.id=$1`, api.SpecialtyContextID(ctx)).Scan(&specialty); err != nil {
-		return "", nil, err
-	}
-	for _, section := range chartSections {
-		err := archive.add("datos/"+section.name+".ndjson", func(out io.Writer) error {
-			rows, err := tx.Query(ctx, section.query, patient)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var data []byte
-				if err := rows.Scan(&data); err != nil {
-					return err
-				}
-				data, err = chartRowProjections(section.name, data)
-				if err != nil {
-					return err
-				}
-				if _, err := out.Write(append(data, '\n')); err != nil {
-					return err
-				}
-			}
-			return rows.Err()
-		})
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return err
+		}
+		data, err = chartRowProjections(name, data)
 		if err != nil {
-			return "", nil, err
+			return err
+		}
+		if err := fn(data); err != nil {
+			return err
 		}
 	}
-	if err := archive.add("LECTURA.html", func(out io.Writer) error {
-		if _, err := io.WriteString(out, "<!doctype html><html lang=\"es\"><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Ficha contextual DoctorChart</title><style>body{font:16px sans-serif;max-width:70rem;margin:2rem auto;padding:1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}h2{border-bottom:1px solid}</style><h1>Copia de ficha contextual</h1><p>Los registros con fecha de anulación conservan su carácter histórico. Esta copia comprende una ficha y un contexto.</p>"); err != nil {
+	return rows.Err()
+}
+
+func (s *Service) chartRows(ctx context.Context, archive *chartArchive, patient int64) (string, []chartAttachment, error) {
+	var specialty string
+	attachments := []chartAttachment{}
+	err := s.readSnapshot(ctx, func(tx pgx.Tx) error {
+		if _, err := readArchivedPatient(ctx, tx, api.User(ctx).UserID, patient); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT s.display_name FROM doctor_specialty_contexts c
+		JOIN specialties s ON s.id=c.specialty_id WHERE c.id=$1`, api.SpecialtyContextID(ctx)).Scan(&specialty); err != nil {
 			return err
 		}
 		for _, section := range chartSections {
-			if _, err := fmt.Fprintf(out, "<h2>%s</h2>", html.EscapeString(section.name)); err != nil {
-				return err
-			}
-			rows, err := tx.Query(ctx, section.query, patient)
+			err := archive.add("datos/"+section.name+".ndjson", func(out io.Writer) error {
+				return forEachChartRow(ctx, tx, section.name, section.query, patient, func(data []byte) error {
+					_, err := out.Write(append(data, '\n'))
+					return err
+				})
+			})
 			if err != nil {
 				return err
 			}
-			for rows.Next() {
-				var data []byte
-				if err := rows.Scan(&data); err != nil {
-					rows.Close()
+		}
+		if err := archive.add("LECTURA.html", func(out io.Writer) error {
+			if _, err := io.WriteString(out, "<!doctype html><html lang=\"es\"><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Ficha contextual DoctorChart</title><style>body{font:16px sans-serif;max-width:70rem;margin:2rem auto;padding:1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}h2{border-bottom:1px solid}</style><h1>Copia de ficha contextual</h1><p>Los registros con fecha de anulación conservan su carácter histórico. Esta copia comprende una ficha y un contexto.</p>"); err != nil {
+				return err
+			}
+			for _, section := range chartSections {
+				if _, err := fmt.Fprintf(out, "<h2>%s</h2>", html.EscapeString(section.name)); err != nil {
 					return err
 				}
-				data, err = chartRowProjections(section.name, data)
-				if err != nil {
-					rows.Close()
+				if err := forEachChartRow(ctx, tx, section.name, section.query, patient, func(data []byte) error {
+					var formatted bytes.Buffer
+					if err := json.Indent(&formatted, data, "", "  "); err != nil {
+						return err
+					}
+					_, err := fmt.Fprintf(out, "<pre>%s</pre>", html.EscapeString(formatted.String()))
 					return err
-				}
-				var formatted bytes.Buffer
-				if err := json.Indent(&formatted, data, "", "  "); err != nil {
-					rows.Close()
-					return err
-				}
-				if _, err := fmt.Fprintf(out, "<pre>%s</pre>", html.EscapeString(formatted.String())); err != nil {
-					rows.Close()
+				}); err != nil {
 					return err
 				}
 			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
+			_, err := io.WriteString(out, "</html>")
+			return err
+		}); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "SELECT id,pdf,sha256 FROM clinical_document_issues WHERE patient_id=$1 ORDER BY id", patient)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var pdf []byte
+			var sha string
+			if err := rows.Scan(&id, &pdf, &sha); err != nil {
+				return err
+			}
+			if fmt.Sprintf("%x", sha256.Sum256(pdf)) != sha {
+				return chartAttachmentUnavailable()
+			}
+			if err := archive.add(fmt.Sprintf("emisiones/documento-%d.pdf", id), func(out io.Writer) error {
+				_, err := out.Write(pdf)
+				return err
+			}); err != nil {
 				return err
 			}
 		}
-		_, err := io.WriteString(out, "</html>")
-		return err
-	}); err != nil {
-		return "", nil, err
-	}
-	rows, err := tx.Query(ctx, "SELECT id,pdf,sha256 FROM clinical_document_issues WHERE patient_id=$1 ORDER BY id", patient)
-	if err != nil {
-		return "", nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		var pdf []byte
-		var sha string
-		if err := rows.Scan(&id, &pdf, &sha); err != nil {
-			return "", nil, err
-		}
-		if fmt.Sprintf("%x", sha256.Sum256(pdf)) != sha {
-			return "", nil, chartAttachmentUnavailable()
-		}
-		if err := archive.add(fmt.Sprintf("emisiones/documento-%d.pdf", id), func(out io.Writer) error {
-			_, err := out.Write(pdf)
+		if err := rows.Err(); err != nil {
 			return err
-		}); err != nil {
-			return "", nil, err
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", nil, err
-	}
-	rows, err = tx.Query(ctx, "SELECT id,stored_file_name,content_type,file_size FROM patient_medical_studies WHERE patient_id=$1 ORDER BY id", patient)
+		rows, err = tx.Query(ctx, "SELECT id,stored_file_name,content_type,file_size FROM patient_medical_studies WHERE patient_id=$1 ORDER BY id", patient)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		remaining := archive.left
+		for rows.Next() {
+			var attachment chartAttachment
+			if err := rows.Scan(&attachment.id, &attachment.key, &attachment.contentType, &attachment.size); err != nil {
+				return err
+			}
+			if attachment.size <= 0 {
+				return chartAttachmentUnavailable()
+			}
+			if len(archive.entries)+len(attachments) >= maxChartEntries || attachment.size > remaining {
+				return chartArchiveTooLarge()
+			}
+			remaining -= attachment.size
+			attachments = append(attachments, attachment)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return "", nil, err
 	}
-	defer rows.Close()
-	attachments := []chartAttachment{}
-	remaining := archive.left
-	for rows.Next() {
-		var attachment chartAttachment
-		if err := rows.Scan(&attachment.id, &attachment.key, &attachment.contentType, &attachment.size); err != nil {
-			return "", nil, err
-		}
-		if attachment.size <= 0 {
-			return "", nil, chartAttachmentUnavailable()
-		}
-		if len(archive.entries)+len(attachments) >= maxChartEntries || attachment.size > remaining {
-			return "", nil, chartArchiveTooLarge()
-		}
-		remaining -= attachment.size
-		attachments = append(attachments, attachment)
-	}
-	if err := rows.Err(); err != nil {
-		return "", nil, err
-	}
-	return specialty, attachments, tx.Commit(ctx)
+	return specialty, attachments, nil
 }
 
 func chartAttachmentUnavailable() error {

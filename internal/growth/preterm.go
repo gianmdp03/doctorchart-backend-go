@@ -166,121 +166,51 @@ func parseST3Table(payload []byte) ([]st3Row, error) {
 // PretermCatalog returns the 18 INTERGROWTH-21st chart definitions (birth size <33w, birth size >=33w, postnatal 27-64w PMA)
 // strictly isolated from WHO and Down syndrome definitions.
 func PretermCatalog() []Definition {
-	result := make([]Definition, 0, 18)
-	add := func(id, dataset, indicator, title, sex string, x, y Axis) {
-		result = append(result, Definition{
-			ID:              id,
-			PDFNumber:       len(result) + 1,
-			PDFPage:         0,
-			Indicator:       indicator,
-			Title:           title,
-			Sex:             sex,
-			AgeMinMonths:    x.Min,
-			AgeMaxMonths:    x.Max,
-			Reference:       PretermReferenceName,
-			Dataset:         dataset,
-			MeasurementMode: "RECUMBENT",
-			X:               x,
-			Y:               y,
-			Percentiles:     append([]int(nil), pretermPercentiles...),
-			Source:          "https://www.sap.org.ar/uploads/consensos/consensos_recomendaciones-para-la-evaluacion-del-tamano-al-nacer-y-del-crecimiento-posnatal-de-los-recien-nacidos-prematuros-106.pdf",
-		})
-	}
+	const pretermSource = "https://www.sap.org.ar/uploads/consensos/consensos_recomendaciones-para-la-evaluacion-del-tamano-al-nacer-y-del-crecimiento-posnatal-de-los-recien-nacidos-prematuros-106.pdf"
 	gaLt33Axis := Axis{Variable: "GESTATIONAL_AGE", Unit: "semanas", Min: 24, Max: 33, Step: 1, MinorStep: 1}
 	gaGe33Axis := Axis{Variable: "GESTATIONAL_AGE", Unit: "semanas", Min: 33, Max: 43, Step: 1, MinorStep: 1}
 	pmaAxis := Axis{Variable: "POSTMENSTRUAL_AGE", Unit: "semanas", Min: 27, Max: 64, Step: 3, MinorStep: 1}
 
+	specs := []struct {
+		idPrefix, datasetPrefix, indicator, titlePrefix string
+		x, y                                            Axis
+	}{
+		{"preterm_nbs_lt33_weight_", "preterm_nbs_lt33_weight_", "WEIGHT", "Peso al nacer · ", gaLt33Axis, Axis{Variable: "WEIGHT", Unit: "kg", Min: 0, Max: 3, Step: 0.5, MinorStep: 0.1}},
+		{"preterm_nbs_lt33_length_", "preterm_nbs_lt33_length_", "LENGTH", "Longitud al nacer · ", gaLt33Axis, Axis{Variable: "LENGTH", Unit: "cm", Min: 25, Max: 50, Step: 5, MinorStep: 1}},
+		{"preterm_nbs_lt33_head_", "preterm_nbs_lt33_head_", "HEAD_CIRCUMFERENCE", "Perímetro cefálico al nacer · ", gaLt33Axis, Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 18, Max: 36, Step: 2, MinorStep: 1}},
+		{"preterm_nbs_ge33_weight_", "nbs_weight_", "WEIGHT", "Peso al nacer · ", gaGe33Axis, Axis{Variable: "WEIGHT", Unit: "kg", Min: 1, Max: 5, Step: 0.5, MinorStep: 0.1}},
+		{"preterm_nbs_ge33_length_", "nbs_length_", "LENGTH", "Longitud al nacer · ", gaGe33Axis, Axis{Variable: "LENGTH", Unit: "cm", Min: 35, Max: 60, Step: 5, MinorStep: 1}},
+		{"preterm_nbs_ge33_head_", "nbs_head_", "HEAD_CIRCUMFERENCE", "Perímetro cefálico al nacer · ", gaGe33Axis, Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 26, Max: 40, Step: 2, MinorStep: 1}},
+		{"preterm_png_weight_", "preterm_png_weight_", "WEIGHT", "Peso para la edad (EPM) · ", pmaAxis, Axis{Variable: "WEIGHT", Unit: "kg", Min: 0, Max: 11, Step: 1, MinorStep: 0.5}},
+		{"preterm_png_length_", "preterm_png_length_", "LENGTH", "Longitud para la edad (EPM) · ", pmaAxis, Axis{Variable: "LENGTH", Unit: "cm", Min: 25, Max: 75, Step: 5, MinorStep: 1}},
+		{"preterm_png_head_", "preterm_png_head_", "HEAD_CIRCUMFERENCE", "Perímetro cefálico para la edad (EPM) · ", pmaAxis, Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 20, Max: 50, Step: 5, MinorStep: 1}},
+	}
+
+	result := make([]Definition, 0, len(specs)*2)
 	for _, sex := range []string{"MALE", "FEMALE"} {
 		sexKey, sexLabel := "girls", "Niñas"
 		if sex == "MALE" {
 			sexKey, sexLabel = "boys", "Niños"
 		}
-		// Newborn birth size < 33 weeks (24+0 to 32+6)
-		add(
-			"preterm_nbs_lt33_weight_"+sexKey,
-			"preterm_nbs_lt33_weight_"+sexKey,
-			"WEIGHT",
-			"Peso al nacer · "+sexLabel,
-			sex,
-			gaLt33Axis,
-			Axis{Variable: "WEIGHT", Unit: "kg", Min: 0, Max: 3, Step: 0.5, MinorStep: 0.1},
-		)
-		add(
-			"preterm_nbs_lt33_length_"+sexKey,
-			"preterm_nbs_lt33_length_"+sexKey,
-			"LENGTH",
-			"Longitud al nacer · "+sexLabel,
-			sex,
-			gaLt33Axis,
-			Axis{Variable: "LENGTH", Unit: "cm", Min: 25, Max: 50, Step: 5, MinorStep: 1},
-		)
-		add(
-			"preterm_nbs_lt33_head_"+sexKey,
-			"preterm_nbs_lt33_head_"+sexKey,
-			"HEAD_CIRCUMFERENCE",
-			"Perímetro cefálico al nacer · "+sexLabel,
-			sex,
-			gaLt33Axis,
-			Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 18, Max: 36, Step: 2, MinorStep: 1},
-		)
-
-		// Newborn birth size >= 33 weeks (33+0 to 42+6)
-		add(
-			"preterm_nbs_ge33_weight_"+sexKey,
-			"nbs_weight_"+sexKey,
-			"WEIGHT",
-			"Peso al nacer · "+sexLabel,
-			sex,
-			gaGe33Axis,
-			Axis{Variable: "WEIGHT", Unit: "kg", Min: 1, Max: 5, Step: 0.5, MinorStep: 0.1},
-		)
-		add(
-			"preterm_nbs_ge33_length_"+sexKey,
-			"nbs_length_"+sexKey,
-			"LENGTH",
-			"Longitud al nacer · "+sexLabel,
-			sex,
-			gaGe33Axis,
-			Axis{Variable: "LENGTH", Unit: "cm", Min: 35, Max: 60, Step: 5, MinorStep: 1},
-		)
-		add(
-			"preterm_nbs_ge33_head_"+sexKey,
-			"nbs_head_"+sexKey,
-			"HEAD_CIRCUMFERENCE",
-			"Perímetro cefálico al nacer · "+sexLabel,
-			sex,
-			gaGe33Axis,
-			Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 26, Max: 40, Step: 2, MinorStep: 1},
-		)
-
-		// Postnatal preterm growth (27 to 64 weeks PMA)
-		add(
-			"preterm_png_weight_"+sexKey,
-			"preterm_png_weight_"+sexKey,
-			"WEIGHT",
-			"Peso para la edad (EPM) · "+sexLabel,
-			sex,
-			pmaAxis,
-			Axis{Variable: "WEIGHT", Unit: "kg", Min: 0, Max: 11, Step: 1, MinorStep: 0.5},
-		)
-		add(
-			"preterm_png_length_"+sexKey,
-			"preterm_png_length_"+sexKey,
-			"LENGTH",
-			"Longitud para la edad (EPM) · "+sexLabel,
-			sex,
-			pmaAxis,
-			Axis{Variable: "LENGTH", Unit: "cm", Min: 25, Max: 75, Step: 5, MinorStep: 1},
-		)
-		add(
-			"preterm_png_head_"+sexKey,
-			"preterm_png_head_"+sexKey,
-			"HEAD_CIRCUMFERENCE",
-			"Perímetro cefálico para la edad (EPM) · "+sexLabel,
-			sex,
-			pmaAxis,
-			Axis{Variable: "HEAD_CIRCUMFERENCE", Unit: "cm", Min: 20, Max: 50, Step: 5, MinorStep: 1},
-		)
+		for _, spec := range specs {
+			result = append(result, Definition{
+				ID:              spec.idPrefix + sexKey,
+				PDFNumber:       len(result) + 1,
+				PDFPage:         0,
+				Indicator:       spec.indicator,
+				Title:           spec.titlePrefix + sexLabel,
+				Sex:             sex,
+				AgeMinMonths:    spec.x.Min,
+				AgeMaxMonths:    spec.x.Max,
+				Reference:       PretermReferenceName,
+				Dataset:         spec.datasetPrefix + sexKey,
+				MeasurementMode: "RECUMBENT",
+				X:               spec.x,
+				Y:               spec.y,
+				Percentiles:     append([]int(nil), pretermPercentiles...),
+				Source:          pretermSource,
+			})
+		}
 	}
 	return result
 }

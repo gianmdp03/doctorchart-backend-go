@@ -3,9 +3,10 @@ package wizard
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -170,12 +171,7 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 	if values == nil {
 		return result, &api.Error{Status: 400, Code: "INVALID_FORM_VALUES", Message: "Las respuestas del formulario no son válidas.", Errors: []api.FieldError{{Path: "/values", Code: "INVALID_TYPE"}}}
 	}
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
+	for _, key := range slices.Sorted(maps.Keys(values)) {
 		field, ok := fields[key]
 		if !ok {
 			issue(key, "UNKNOWN_FIELD")
@@ -300,17 +296,17 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 				}
 			}
 			minimum := -1.0
-			if contains([]string{"siblingsCount", "count", "patient.guardianInfo.siblingsCount"}, key) {
+			if slices.Contains([]string{"siblingsCount", "count", "patient.guardianInfo.siblingsCount"}, key) {
 				minimum = 0
 			}
-			if contains([]string{"siblingOrder", "order", "patient.guardianInfo.siblingOrder"}, key) {
+			if slices.Contains([]string{"siblingOrder", "order", "patient.guardianInfo.siblingOrder"}, key) {
 				minimum = 1
 			}
 			if minimum >= 0 && (n < minimum || n > math.MaxInt32 || n != math.RoundToEven(n)) {
 				issue(key, "INVALID_INTEGER")
 			}
 		}
-		if contains([]string{"sys_dob", "birthDate", "birth", "born", "patient.birthDate"}, key) {
+		if slices.Contains([]string{"sys_dob", "birthDate", "birth", "born", "patient.birthDate"}, key) {
 			if reference.IsZero() {
 				return result, fmt.Errorf("saved referenceDate is required")
 			}
@@ -360,6 +356,12 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 	}
 	result.Projections = ClinicalProjections(form, result.Values)
 	return result, nil
+}
+
+var encounterMeasurementTargets = map[string]string{
+	"weightKg": "encounter.weightKg", "weight": "encounter.weightKg", "Peso": "encounter.weightKg", "peso": "encounter.weightKg", "pesoKg": "encounter.weightKg", "Peso_kg": "encounter.weightKg", "peso_kg": "encounter.weightKg",
+	"heightCm": "encounter.heightCm", "height": "encounter.heightCm", "Talla": "encounter.heightCm", "talla": "encounter.heightCm", "tallaCm": "encounter.heightCm", "Talla_cm": "encounter.heightCm", "Longitud": "encounter.heightCm", "longitud": "encounter.heightCm", "longitudCm": "encounter.heightCm", "Longitud_cm": "encounter.heightCm", "Longitud_talla": "encounter.heightCm", "longitud_talla": "encounter.heightCm",
+	"headCircumferenceCm": "encounter.headCircumferenceCm", "headCircumference": "encounter.headCircumferenceCm", "Perimetro_cefalico": "encounter.headCircumferenceCm", "perimetro_cefalico": "encounter.headCircumferenceCm", "perimetroCefalico": "encounter.headCircumferenceCm", "PerimetroCefalico": "encounter.headCircumferenceCm",
 }
 
 func projectValue(key string, value any, projections map[string]any) {
@@ -447,12 +449,8 @@ func projectValue(key string, value any, projections map[string]any) {
 		target = "patient.birthMeasurements.heightCm"
 	case "birthHeadCircumferenceCm":
 		target = "patient.birthMeasurements.headCircumferenceCm"
-	case "weightKg", "weight", "Peso", "peso", "pesoKg", "Peso_kg", "peso_kg":
-		target = "encounter.weightKg"
-	case "heightCm", "height", "Talla", "talla", "tallaCm", "Talla_cm", "Longitud", "longitud", "longitudCm", "Longitud_cm", "Longitud_talla", "longitud_talla":
-		target = "encounter.heightCm"
-	case "headCircumferenceCm", "headCircumference", "Perimetro_cefalico", "perimetro_cefalico", "perimetroCefalico", "PerimetroCefalico":
-		target = "encounter.headCircumferenceCm"
+	default:
+		target = encounterMeasurementTargets[key]
 	}
 	if target != "" {
 		projections[target] = value
@@ -460,12 +458,11 @@ func projectValue(key string, value any, projections map[string]any) {
 }
 
 func encounterMeasurementField(key string) bool {
+	if _, ok := encounterMeasurementTargets[key]; ok {
+		return true
+	}
 	switch key {
-	case "weightKg", "heightCm", "headCircumferenceCm", "weight", "height", "headCircumference", "measure",
-		"encounter.weightKg", "encounter.heightCm", "encounter.headCircumferenceCm",
-		"Peso", "peso", "pesoKg", "Peso_kg", "peso_kg",
-		"Talla", "talla", "tallaCm", "Talla_cm", "Longitud", "longitud", "longitudCm", "Longitud_cm", "Longitud_talla", "longitud_talla",
-		"Perimetro_cefalico", "perimetro_cefalico", "perimetroCefalico", "PerimetroCefalico":
+	case "measure", "encounter.weightKg", "encounter.heightCm", "encounter.headCircumferenceCm":
 		return true
 	}
 	return false
@@ -495,7 +492,7 @@ func birthMeasurementMax(key string) float64 {
 
 func findProjectedFieldKey(fields map[string]formField, visible func(string) bool, target string) string {
 	for key := range fields {
-		if visible(key) && contains(projectionTargets(key), target) {
+		if visible(key) && slices.Contains(projectionTargets(key), target) {
 			return key
 		}
 	}
@@ -524,7 +521,7 @@ func minimalPatientForm() map[string]any {
 		if key == "sys_sex" {
 			kind = "SELECT"
 		}
-		field := map[string]any{"key": key, "label": key, "type": kind, "required": contains(mandatory[:5], key), "system": true}
+		field := map[string]any{"key": key, "label": key, "type": kind, "required": slices.Contains(mandatory[:5], key), "system": true}
 		if kind == "SELECT" {
 			options := []any{}
 			for _, value := range []string{"MALE", "FEMALE", "OTHER", "UNKNOWN"} {

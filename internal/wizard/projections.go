@@ -2,8 +2,9 @@ package wizard
 
 import (
 	"fmt"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -15,12 +16,7 @@ func projectionTargets(key string) []string {
 	}
 	projected := map[string]any{}
 	projectValue(key, nil, projected)
-	targets := make([]string, 0, len(projected))
-	for target := range projected {
-		targets = append(targets, target)
-	}
-	sort.Strings(targets)
-	return targets
+	return slices.Sorted(maps.Keys(projected))
 }
 
 func projectionPriority(key, target string) int {

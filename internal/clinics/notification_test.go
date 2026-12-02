@@ -2,16 +2,19 @@ package clinics
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 	"github.com/syntah/doctorchart-backend-go/internal/mailclient"
 	"github.com/syntah/doctorchart-backend-go/internal/notifications"
@@ -593,5 +596,133 @@ func TestNotificationConcurrentEmailRecoveryTokensAreSingleUse(t *testing.T) {
 	processMail(t, n)
 	if sender.count() != 1 {
 		t.Fatal("expired recovery email delivered")
+	}
+}
+
+func TestPreviewPortalBookingsSessionDocumentSemantics(t *testing.T) {
+	f, _, start, publication, notices, sender := notificationFixture(t)
+	receipt, _ := notificationBooking(t, f, publication, start)
+	code := portalCodeFromMail(t, notices, sender)
+	access := portalVerify(t, f, receipt, code)
+
+	otherReq := publicBody(t, f, publication, start.Add(2*time.Hour))
+	otherReq.Document = "87654321"
+	otherReq.Email = "other-patient@example.invalid"
+	assertCode(t, pubRequest(f, "POST", "/public/appointments/doctors/"+publication.PublicID+"/bookings", newOpaqueID(), otherReq), 201, "")
+
+	solveChallenge := func() (string, string) {
+		ch := pubRequest(f, "POST", "/public/appointments/challenge", "", map[string]any{})
+		assertCode(t, ch, 200, "")
+		var proof struct{ Token string }
+		if err := json.Unmarshal(ch.Body.Bytes(), &proof); err != nil {
+			t.Fatal(err)
+		}
+		for n := 0; ; n++ {
+			v := strconv.Itoa(n)
+			h := sha256.Sum256([]byte(proof.Token + "." + v))
+			if h[0] == 0 && h[1] == 0 && h[2]&192 == 0 {
+				return proof.Token, v
+			}
+		}
+	}
+
+	preview := func(handler http.Handler, document string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		token, solution := solveChallenge()
+		body := map[string]any{"document": document, "offset": 0, "challenge": token, "solution": solution}
+		r := httptest.NewRequest("POST", "/api/doctorchart/public/appointments/my-bookings", strings.NewReader(jsonString(body)))
+		r.Header.Set("X-Gateway-Secret", "gateway-fixture")
+		r.Header.Set("X-Public-Client", strings.Repeat("a", 64))
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+
+	type previewPayload struct {
+		Items []struct {
+			Reference string `json:"reference"`
+			CanAccess bool   `json:"canAccess"`
+		} `json:"items"`
+		HasMore bool `json:"hasMore"`
+	}
+
+	// 1. Valid cookie and matching document -> 200 JSON with canAccess=true
+	wMatch := preview(f.handler, testPortalIdentity.Document, access)
+	assertCode(t, wMatch, 200, "")
+	var matchResp previewPayload
+	if err := json.Unmarshal(wMatch.Body.Bytes(), &matchResp); err != nil {
+		t.Fatalf("expected valid JSON for matching document, got %q: %v", wMatch.Body.String(), err)
+	}
+	if len(matchResp.Items) != 1 || !matchResp.Items[0].CanAccess {
+		t.Fatalf("expected 1 accessible item for matching document, got %+v", matchResp)
+	}
+
+	// 2. Valid cookie and different document -> 200 non-empty JSON with canAccess=false (regression for H-01)
+	wDiff := preview(f.handler, "87654321", access)
+	assertCode(t, wDiff, 200, "")
+	if wDiff.Body.Len() == 0 {
+		t.Fatal("regression H-01: previewPortalBookings returned empty 200 body for valid cookie with different document")
+	}
+	var diffResp previewPayload
+	if err := json.Unmarshal(wDiff.Body.Bytes(), &diffResp); err != nil {
+		t.Fatalf("expected valid JSON for different document, got %q: %v", wDiff.Body.String(), err)
+	}
+	if len(diffResp.Items) != 1 || diffResp.Items[0].CanAccess {
+		t.Fatalf("expected 1 non-accessible item for different document, got %+v", diffResp)
+	}
+
+	// 3. Absent cookie and denied/invalid cookie -> 200 JSON with canAccess=false
+	for _, cookies := range [][]*http.Cookie{nil, {{Name: portalCookie, Value: "invalid-cookie-value"}}} {
+		wAnon := preview(f.handler, testPortalIdentity.Document, cookies...)
+		assertCode(t, wAnon, 200, "")
+		var anonResp previewPayload
+		if err := json.Unmarshal(wAnon.Body.Bytes(), &anonResp); err != nil {
+			t.Fatalf("expected valid JSON without valid cookie, got %q: %v", wAnon.Body.String(), err)
+		}
+		if len(anonResp.Items) != 1 || anonResp.Items[0].CanAccess {
+			t.Fatalf("expected 1 non-accessible item without valid cookie, got %+v", anonResp)
+		}
+	}
+
+	// 4. Infrastructure error during authorizePortal -> HTTP 500 JSON error (never 200, never 403)
+	closedPool, err := pgxpool.NewWithConfig(t.Context(), f.pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPool.Close()
+	brokenMux := http.NewServeMux()
+	NewWithBookings(closedPool, f.rights, true, true).WithPublicBookings(true, "gateway-fixture").WithNotifications(notices).Routes(brokenMux)
+	brokenHandler := api.Gateway("gateway-fixture", api.Dispatch(brokenMux))
+	wErr := preview(brokenHandler, testPortalIdentity.Document, access)
+	if wErr.Code != 500 {
+		t.Fatalf("expected HTTP 500 on infrastructure error, got %d body=%s", wErr.Code, wErr.Body.String())
+	}
+}
+
+func TestResolvePortalIdentityNormalizesBeforeReturn(t *testing.T) {
+	got, err := (&Service{}).resolvePortalIdentity(t.Context(), portalIdentity{
+		DocumentCountry: "AR",
+		DocumentType:    "PASSPORT",
+		Document:        "  ab123456  ",
+		Email:           "  patient@example.invalid  ",
+	}, "")
+	if err != nil {
+		t.Fatalf("expected valid normalized identity, got %v", err)
+	}
+	if got.Document != "AB123456" || got.Email != "patient@example.invalid" {
+		t.Fatalf("expected normalized document and email, got %+v", got)
+	}
+
+	_, err = (&Service{}).resolvePortalIdentity(t.Context(), portalIdentity{
+		DocumentCountry: "AR",
+		DocumentType:    "DNI",
+		Document:        "12345678",
+		Email:           "   ",
+	}, "")
+	var failure *api.Error
+	if !errors.As(err, &failure) || failure.Status != 400 {
+		t.Fatalf("expected 400 validation error for blank email, got %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -14,14 +15,7 @@ func Only(request map[string]any, fields ...string) error {
 		return Invalid("La solicitud contiene propiedades desconocidas.")
 	}
 	for key := range request {
-		found := false
-		for _, field := range fields {
-			if key == field {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(fields, key) {
 			return Invalid("La solicitud contiene propiedades desconocidas.")
 		}
 	}

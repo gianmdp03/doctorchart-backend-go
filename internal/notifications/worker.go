@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/syntah/doctorchart-backend-go/internal/api"
 )
 
 type job struct {
@@ -25,7 +26,7 @@ type job struct {
 }
 
 func (s *Service) claim(ctx context.Context) (job, error) {
-	j := job{lease: uuid()}
+	j := job{lease: api.MustNewUUID()}
 	err := s.pool.QueryRow(ctx, `WITH next AS (SELECT id FROM notification_outbox WHERE (state='PENDING' AND (due_at<=clock_timestamp() OR (booking_id IS NOT NULL AND dedup_key NOT LIKE 'booking-email:%'))) OR (state='PROCESSING' AND lease_until<clock_timestamp()) ORDER BY due_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE notification_outbox o SET state='PROCESSING',attempts=attempts+1,lease_id=$1,lease_until=clock_timestamp()+interval '2 minutes',last_code=NULL FROM next WHERE o.id=next.id RETURNING o.id,o.dedup_key,o.kind,o.payload,o.attempts,o.booking_id,o.booking_version,o.access_id::text,o.recovery_id::text,o.portal_code_id::text`, j.lease).Scan(&j.id, &j.key, &j.kind, &j.payload, &j.attempts, &j.booking, &j.version, &j.access, &j.recovery, &j.portal)
 	return j, err
 }

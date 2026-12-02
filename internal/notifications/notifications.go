@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/syntah/doctorchart-backend-go/internal/api"
 	"github.com/syntah/doctorchart-backend-go/internal/mailclient"
 )
 
@@ -67,15 +68,6 @@ func Token() string {
 	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 func Hash(value string) string { h := sha256.Sum256([]byte(value)); return hex.EncodeToString(h[:]) }
-func uuid() string {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		panic("secure random unavailable")
-	}
-	raw[6] = raw[6]&15 | 64
-	raw[8] = raw[8]&63 | 128
-	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:])
-}
 func New(pool *pgxpool.Pool, c Config) (*Service, error) {
 	if !c.Enabled {
 		return nil, nil
@@ -272,7 +264,7 @@ func (s *Service) Recovery(ctx context.Context, tx pgx.Tx, account, email string
 	if _, err := tx.Exec(ctx, "UPDATE staff_email_recovery SET consumed_at=clock_timestamp() WHERE account_id=$1 AND consumed_at IS NULL", account); err != nil {
 		return err
 	}
-	id := uuid()
+	id := api.MustNewUUID()
 	expires := time.Now().UTC().Add(15 * time.Minute)
 	if _, err := tx.Exec(ctx, "INSERT INTO staff_email_recovery(id,account_id,token_hash,expires_at) VALUES($1,$2,$3,$4)", id, account, s.recoveryCodeHash(id, code), expires); err != nil {
 		return err

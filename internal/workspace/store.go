@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -439,28 +440,20 @@ func featureEnabled(w *workspace, feature string) error {
 	case "AI_ASSISTANT", "MEDICATION_CATALOG":
 		enabled = modules[feature] == true
 	case "GROWTH":
-		enabled = contains(w.Experience.Tabs, "GROWTH") && modules["GROWTH_CHARTS"] == true
+		enabled = slices.Contains(w.Experience.Tabs, "GROWTH") && modules["GROWTH_CHARTS"] == true
 	case "CALCULATORS":
-		enabled = contains(w.Experience.Navigation, "CALCULATORS")
+		enabled = slices.Contains(w.Experience.Navigation, "CALCULATORS")
 	case "VACCINATION_CALENDAR":
-		enabled = contains(w.Experience.Navigation, "VACCINATION")
+		enabled = slices.Contains(w.Experience.Navigation, "VACCINATION")
 	case "PATIENT_VACCINATION":
-		enabled = contains(w.Experience.Tabs, "VACCINATION")
+		enabled = slices.Contains(w.Experience.Tabs, "VACCINATION")
 	case "STUDIES", "PRESCRIPTIONS":
-		enabled = contains(w.Experience.Tabs, feature)
+		enabled = slices.Contains(w.Experience.Tabs, feature)
 	case "EDIT_PATIENT", "NEW_ENCOUNTER", "PRINT_DOCUMENT":
-		enabled = contains(w.Experience.Actions, feature)
+		enabled = slices.Contains(w.Experience.Actions, feature)
 	}
 	if !enabled {
 		return api.Failure(403, "FEATURE_UNAVAILABLE", "Esta función no está habilitada en tu configuración clínica.")
 	}
 	return nil
-}
-func contains(values []string, value string) bool {
-	for _, v := range values {
-		if v == value {
-			return true
-		}
-	}
-	return false
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -82,7 +83,7 @@ func (s Snapshot) valid(owner string, now time.Time) bool {
 		return false
 	}
 	if p := s.PlanPolicy; p != nil {
-		if p.MaxAppointments < -1 || p.MaxAppointments > 2147483647 || p.MaxSecretaries < -1 || p.MaxSecretaries > 2147483647 {
+		if p.MaxAppointments < -1 || p.MaxAppointments > math.MaxInt32 || p.MaxSecretaries < -1 || p.MaxSecretaries > math.MaxInt32 {
 			return false
 		}
 		if !s.ClinicManagement && *p != (PlanPolicy{}) {
@@ -90,7 +91,7 @@ func (s Snapshot) valid(owner string, now time.Time) bool {
 		}
 	}
 	if s.ClinicManagement {
-		return s.CoverageExpiresAt != nil && !s.ValidUntil.After(*s.CoverageExpiresAt) && s.CoverageExpiresAt.After(now) && s.MaxClinics != nil && *s.MaxClinics >= -1 && *s.MaxClinics <= 2147483647
+		return s.CoverageExpiresAt != nil && !s.ValidUntil.After(*s.CoverageExpiresAt) && s.CoverageExpiresAt.After(now) && s.MaxClinics != nil && *s.MaxClinics >= -1 && *s.MaxClinics <= math.MaxInt32
 	}
 	return s.MaxClinics == nil
 }

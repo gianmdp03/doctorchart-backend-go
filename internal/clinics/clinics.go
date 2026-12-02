@@ -4,6 +4,8 @@ package clinics
 import (
 	"context"
 	"errors"
+	"maps"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -81,9 +83,7 @@ func (s *Service) WithPublicBookings(enabled bool, secret string) *Service {
 const columns = "id::text,name,country,province,city,address,timezone,status,version::text,created_at,updated_at,modality," +
 	"ARRAY(SELECT specialty_context_id::text FROM clinic_specialty_contexts WHERE clinic_id=clinics.id ORDER BY specialty_context_id)"
 
-type scanner interface{ Scan(...any) error }
-
-func scan(row scanner) (Clinic, error) {
+func scan(row pgx.Row) (Clinic, error) {
 	var c Clinic
 	err := row.Scan(&c.ID, &c.Name, &c.Country, &c.Province, &c.City, &c.Address, &c.Timezone, &c.Status, &c.Version, &c.CreatedAt, &c.UpdatedAt, &c.Modality, &c.SpecialtyContextIDs)
 	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()
@@ -210,7 +210,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, user string) erro
 			return api.Invalid("Parámetro no reconocido.")
 		}
 	}
-	if size < 1 || size > 100 || page > 9223372036854775807/size {
+	if size < 1 || size > 100 || page > math.MaxInt64/size {
 		return api.Invalid("La paginación no es válida.")
 	}
 	workspace, err := s.workspace(r.Context(), user)
@@ -499,9 +499,7 @@ func (s *Service) mutate(w http.ResponseWriter, r *http.Request, user, op string
 		}
 	case "edit":
 		merged := map[string]string{"name": current.Name, "country": current.Country, "province": current.Province, "city": current.City, "address": current.Address, "timezone": current.Timezone}
-		for key, value := range fields {
-			merged[key] = value
-		}
+		maps.Copy(merged, fields)
 		result, err = scan(tx.QueryRow(ctx, "UPDATE clinics SET name=$3,country=$4,province=$5,city=$6,address=$7,timezone=$8,version=version+1,updated_at=clock_timestamp() WHERE id=$1 AND workspace_id=$2 RETURNING "+columns, id, workspace, merged["name"], merged["country"], merged["province"], merged["city"], merged["address"], merged["timezone"]))
 	}
 	if err != nil {

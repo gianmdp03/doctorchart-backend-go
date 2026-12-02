@@ -2,7 +2,6 @@ package clinical
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -83,16 +82,40 @@ func isPediatricsContext(ctx context.Context, tx pgx.Tx, contextID int64) (bool,
 	return pediatrics, err
 }
 
+var crlfNormalizer = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func normalizeMultilineText(text string) (string, bool) {
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		return "", false
+	}
+	return strings.TrimSpace(crlfNormalizer.Replace(text)), true
+}
+
+func patientWorkspaceScope(ctx context.Context, tx pgx.Tx, userID string, patientID int64) (int64, int64, error) {
+	var workspaceID, contextID int64
+	err := tx.QueryRow(ctx,
+		`SELECT workspace_id, specialty_context_id
+		FROM patients
+		WHERE id=$1 AND user_id=$2 AND specialty_context_id=$3 AND annulled_at IS NULL`,
+		patientID, userID, api.SpecialtyContextID(ctx)).Scan(&workspaceID, &contextID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, api.Failure(404, "PATIENT_NOT_FOUND", "No se encontró el paciente.")
+	}
+	return workspaceID, contextID, err
+}
+
 func normalizeSummaryText(raw any, maxLen int, requiredMsg, tooLongMsg string) (string, error) {
 	if raw == nil {
 		return "", nil
 	}
 	text, ok := raw.(string)
-	if !ok || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+	if !ok {
 		return "", api.Invalid(requiredMsg)
 	}
-	normalized := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	trimmed := strings.TrimSpace(normalized)
+	trimmed, ok := normalizeMultilineText(text)
+	if !ok {
+		return "", api.Invalid(requiredMsg)
+	}
 	if api.JavaLength(trimmed) > maxLen {
 		return "", api.Failure(400, "SUMMARY_TEXT_TOO_LONG", tooLongMsg)
 	}
@@ -243,15 +266,8 @@ func (s *Service) CreateClinicalSummary(ctx context.Context, userID string, pati
 		if err := lockPatient(ctx, tx, userID, patientID); err != nil {
 			return err
 		}
-		var workspaceID, contextID int64
-		if err := tx.QueryRow(ctx,
-			`SELECT workspace_id, specialty_context_id
-			FROM patients
-			WHERE id=$1 AND user_id=$2 AND specialty_context_id=$3 AND annulled_at IS NULL`,
-			patientID, userID, api.SpecialtyContextID(ctx)).Scan(&workspaceID, &contextID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return api.Failure(404, "PATIENT_NOT_FOUND", "No se encontró el paciente.")
-			}
+		workspaceID, contextID, err := patientWorkspaceScope(ctx, tx, userID, patientID)
+		if err != nil {
 			return err
 		}
 		pediatrics, err := isPediatricsContext(ctx, tx, contextID)
@@ -400,169 +416,110 @@ func collectPerinatalFields(patient Patient) []pdfField {
 		}
 		fields = append(fields, pdfField{"Edad gestacional al nacer", eg})
 	}
-	if len(patient.Personal) > 0 && string(patient.Personal) != "null" {
-		var personal struct {
-			Birth *Measurements `json:"birthMeasurements"`
+	if birth, err := readBirthMeasurements(patient.Personal); err == nil && birth != nil {
+		if birth.Weight != nil && !seenKeys["birthWeightGrams"] && !seenKeys["birthWeightKg"] && !seenLabels["peso al nacer"] {
+			fields = append(fields, pdfField{"Peso al nacer", fmt.Sprintf("%.3f kg", *birth.Weight)})
 		}
-		if json.Unmarshal(patient.Personal, &personal) == nil && personal.Birth != nil {
-			if personal.Birth.Weight != nil && !seenKeys["birthWeightGrams"] && !seenKeys["birthWeightKg"] && !seenLabels["peso al nacer"] {
-				fields = append(fields, pdfField{"Peso al nacer", fmt.Sprintf("%.3f kg", *personal.Birth.Weight)})
-			}
-			if personal.Birth.Height != nil && !seenKeys["birthLengthCm"] && !seenKeys["birthHeightCm"] && !seenLabels["longitud al nacer"] && !seenLabels["longitud / talla al nacer"] {
-				fields = append(fields, pdfField{"Longitud al nacer", fmt.Sprintf("%.1f cm", *personal.Birth.Height)})
-			}
-			if personal.Birth.Head != nil && !seenKeys["birthHeadCircumferenceCm"] && !seenLabels["perímetro cefálico al nacer"] {
-				fields = append(fields, pdfField{"Perímetro cefálico al nacer", fmt.Sprintf("%.1f cm", *personal.Birth.Head)})
-			}
+		if birth.Height != nil && !seenKeys["birthLengthCm"] && !seenKeys["birthHeightCm"] && !seenLabels["longitud al nacer"] && !seenLabels["longitud / talla al nacer"] {
+			fields = append(fields, pdfField{"Longitud al nacer", fmt.Sprintf("%.1f cm", *birth.Height)})
+		}
+		if birth.Head != nil && !seenKeys["birthHeadCircumferenceCm"] && !seenLabels["perímetro cefálico al nacer"] {
+			fields = append(fields, pdfField{"Perímetro cefálico al nacer", fmt.Sprintf("%.1f cm", *birth.Head)})
 		}
 	}
 	return fields
 }
 
 func (s *Service) ClinicalSummaryRoutes(mux *http.ServeMux) {
-	s.handle(mux, "GET /api/doctorchart/patients/{patientId}/clinical-summaries", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
+	s.handleClinicalRole(mux, "GET /api/doctorchart/patients/{patientId}/clinical-summaries", func(w http.ResponseWriter, r *http.Request) error {
 		patientID, err := pathID(r, "patientId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		items, err := s.ListClinicalSummaries(r.Context(), api.User(r.Context()).UserID, patientID)
 		clinicalReply(w, items, err, http.StatusOK)
+		return nil
 	})
 
-	s.handle(mux, "POST /api/doctorchart/patients/{patientId}/clinical-summaries", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
+	s.handleClinicalRole(mux, "POST /api/doctorchart/patients/{patientId}/clinical-summaries", func(w http.ResponseWriter, r *http.Request) error {
 		patientID, err := pathID(r, "patientId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		body, err := api.Decode(w, r)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		created, err := s.CreateClinicalSummary(r.Context(), api.User(r.Context()).UserID, patientID, body)
 		if err == nil {
 			accessReference(r.Context(), &created.ID, &patientID, &created.Version)
 		}
 		clinicalReply(w, created, err, http.StatusCreated)
+		return nil
 	})
 
-	s.handle(mux, "GET /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		patientID, err := pathID(r, "patientId")
+	s.handleClinicalRole(mux, "GET /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}", func(w http.ResponseWriter, r *http.Request) error {
+		patientID, id, err := pathIDPair(r, "patientId", "summaryId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id, err := pathID(r, "summaryId")
-		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		item, err := s.GetClinicalSummary(r.Context(), api.User(r.Context()).UserID, patientID, id)
 		if err == nil {
 			accessReference(r.Context(), &item.ID, &patientID, &item.Version)
 		}
 		clinicalReply(w, item, err, http.StatusOK)
+		return nil
 	})
 
-	s.handle(mux, "PUT /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		patientID, err := pathID(r, "patientId")
+	s.handleClinicalRole(mux, "PUT /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}", func(w http.ResponseWriter, r *http.Request) error {
+		patientID, id, err := pathIDPair(r, "patientId", "summaryId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id, err := pathID(r, "summaryId")
-		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		body, err := api.Decode(w, r)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		updated, err := s.UpdateClinicalSummary(r.Context(), api.User(r.Context()).UserID, patientID, id, body)
 		if err == nil {
 			accessReference(r.Context(), &updated.ID, &patientID, &updated.Version)
 		}
 		clinicalReply(w, updated, err, http.StatusOK)
+		return nil
 	})
 
-	s.handle(mux, "DELETE /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		patientID, err := pathID(r, "patientId")
+	s.handleClinicalRole(mux, "DELETE /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}", func(w http.ResponseWriter, r *http.Request) error {
+		patientID, id, err := pathIDPair(r, "patientId", "summaryId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id, err := pathID(r, "summaryId")
-		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		request, err := readAnnulment(w, r)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		err = s.AnnulClinicalSummary(r.Context(), api.User(r.Context()).UserID, patientID, id, request)
 		if err == nil {
 			accessReference(r.Context(), &id, &patientID, nil)
 		}
 		clinicalReply(w, nil, err, http.StatusNoContent)
+		return nil
 	})
 
-	s.handle(mux, "GET /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}/pdf", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		patientID, err := pathID(r, "patientId")
+	s.handleClinicalRole(mux, "GET /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}/pdf", func(w http.ResponseWriter, r *http.Request) error {
+		patientID, id, err := pathIDPair(r, "patientId", "summaryId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id, err := pathID(r, "summaryId")
-		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		sigMode, sigID, err := parseSignatureQuery(r)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		pdfBytes, filename, version, err := s.ClinicalSummaryPDF(r.Context(), api.User(r.Context()), patientID, id, sigMode, sigID)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		accessReference(r.Context(), &id, &patientID, &version)
-		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", `inline; filename="`+filename+`"`)
-		w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
-		w.Header().Set("Content-Length", fmt.Sprint(len(pdfBytes)))
-		w.WriteHeader(200)
-		_, _ = w.Write(pdfBytes)
+		writeInlinePDF(w, filename, pdfBytes)
+		return nil
 	})
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-pdf/fpdf"
+	"github.com/syntah/doctorchart-backend-go/internal/api"
 )
 
 func TestPrivateStudyRoundTripAndDeletion(t *testing.T) {
@@ -38,7 +39,7 @@ func TestPrivateStudyRoundTripAndDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.ContentType != "image/png" || saved.Size != int64(content.Len()) || !storageKey.MatchString(saved.Key) {
+	if saved.ContentType != "image/png" || saved.Size != int64(content.Len()) || !api.IsUUID(saved.Key) {
 		t.Fatalf("%+v", saved)
 	}
 	file, size, err := store.Open(context.Background(), saved.Key)
@@ -185,7 +186,7 @@ func TestStudySymbolicLinkRejected(t *testing.T) {
 	if err := os.WriteFile(other, []byte("unrelated"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	key, err := newKey()
+	key, err := api.NewUUID()
 	if err != nil {
 		t.Fatal(err)
 	}

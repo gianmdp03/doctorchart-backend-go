@@ -125,28 +125,45 @@ type revisionPage[T any] struct {
 
 const revisionPageSize = 25
 
-func revisionCursor(r *http.Request) (int64, error) {
-	values := r.URL.Query()["before"]
-	if len(values) == 0 {
-		return 0, nil
+func paginateCursor[T any](items []T, limit int, idOf func(T) int64) ([]T, *int64) {
+	if len(items) <= limit {
+		return items, nil
 	}
-	before, err := strconv.ParseInt(values[0], 10, 64)
-	if len(values) != 1 || err != nil || before <= 0 {
-		return 0, api.Invalid("La página de historial no es válida.")
-	}
-	return before, nil
+	items = items[:limit]
+	next := idOf(items[limit-1])
+	return items, &next
 }
 
-func revisionEncounter(r *http.Request) (int64, error) {
-	values := r.URL.Query()["encounterId"]
+func revisionQueryID(r *http.Request, key, errMsg string) (int64, error) {
+	values := r.URL.Query()[key]
 	if len(values) == 0 {
 		return 0, nil
 	}
 	id, err := strconv.ParseInt(values[0], 10, 64)
 	if len(values) != 1 || err != nil || id <= 0 {
-		return 0, api.Invalid("La consulta del historial no es válida.")
+		return 0, api.Invalid(errMsg)
 	}
 	return id, nil
+}
+
+func (s *Service) optionalFeature(ctx context.Context, tx pgx.Tx, user, feature string) (bool, error) {
+	err := s.workspaces.Feature(ctx, tx, user, feature)
+	if err == nil {
+		return true, nil
+	}
+	var failure *api.Error
+	if errors.As(err, &failure) && failure.Code == "FEATURE_UNAVAILABLE" {
+		return false, nil
+	}
+	return false, err
+}
+
+func revisionCursor(r *http.Request) (int64, error) {
+	return revisionQueryID(r, "before", "La página de historial no es válida.")
+}
+
+func revisionEncounter(r *http.Request) (int64, error) {
+	return revisionQueryID(r, "encounterId", "La consulta del historial no es válida.")
 }
 
 func readArchivedPatient(ctx context.Context, tx pgx.Tx, user string, id int64) (archivedPatient, error) {
@@ -183,10 +200,7 @@ func (s *Service) revisionRoutes(mux *http.ServeMux) {
 					}
 					page.Items = append(page.Items, patient)
 				}
-				if len(page.Items) > revisionPageSize {
-					page.Items = page.Items[:revisionPageSize]
-					page.NextBefore = &page.Items[revisionPageSize-1].ID
-				}
+				page.Items, page.NextBefore = paginateCursor(page.Items, revisionPageSize, func(p archivedPatient) int64 { return p.ID })
 				return rows.Err()
 			})
 		}
@@ -267,10 +281,7 @@ func (s *Service) revisionRoutes(mux *http.ServeMux) {
 				}
 				result.Items = append(result.Items, item)
 			}
-			if len(result.Items) > revisionPageSize {
-				result.Items = result.Items[:revisionPageSize]
-				result.NextBefore = &result.Items[revisionPageSize-1].ID
-			}
+			result.Items, result.NextBefore = paginateCursor(result.Items, revisionPageSize, func(i revisionItem) int64 { return i.ID })
 			return rows.Err()
 		})
 		clinicalReply(w, result, err, 200)
@@ -321,10 +332,7 @@ func (s *Service) archivedCalculations(w http.ResponseWriter, r *http.Request) {
 			}
 			page.Items = append(page.Items, calculation)
 		}
-		if len(page.Items) > revisionPageSize {
-			page.Items = page.Items[:revisionPageSize]
-			page.NextBefore = &page.Items[revisionPageSize-1].ID
-		}
+		page.Items, page.NextBefore = paginateCursor(page.Items, revisionPageSize, func(c calculationLog) int64 { return c.ID })
 		return rows.Err()
 	})
 	clinicalReply(w, page, err, 200)

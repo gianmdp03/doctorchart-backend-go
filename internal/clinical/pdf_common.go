@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-pdf/fpdf"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
+	"github.com/syntah/doctorchart-backend-go/internal/growth"
 	"github.com/syntah/doctorchart-backend-go/internal/wizard"
 	"github.com/syntah/doctorchart-backend-go/internal/workspace"
 	"golang.org/x/image/font/sfnt"
@@ -40,6 +42,100 @@ type clinicalPDFDoc struct {
 	translate func(string) string
 }
 
+var (
+	clinicalFontOnce    sync.Once
+	clinicalRegularTTF  []byte
+	clinicalBoldTTF     []byte
+	clinicalGlyphFont   *sfnt.Font
+	clinicalFontLoadErr error
+)
+
+func loadClinicalFonts(pdf *fpdf.Fpdf) (*sfnt.Font, error) {
+	clinicalFontOnce.Do(func() {
+		clinicalRegularTTF, clinicalFontLoadErr = clinicalFonts.ReadFile("fonts/DejaVuSansCondensed.ttf")
+		if clinicalFontLoadErr != nil {
+			return
+		}
+		clinicalBoldTTF, clinicalFontLoadErr = clinicalFonts.ReadFile("fonts/DejaVuSansCondensed-Bold.ttf")
+		if clinicalFontLoadErr != nil {
+			return
+		}
+		clinicalGlyphFont, clinicalFontLoadErr = sfnt.Parse(clinicalRegularTTF)
+	})
+	if clinicalFontLoadErr != nil {
+		return nil, clinicalFontLoadErr
+	}
+	pdf.AddUTF8FontFromBytes("Clinical", "", clinicalRegularTTF)
+	pdf.AddUTF8FontFromBytes("Clinical", "B", clinicalBoldTTF)
+	return clinicalGlyphFont, nil
+}
+
+func fitBox(w, h int, maxW, maxH float64) (float64, float64) {
+	fw, fh := float64(w), float64(h)
+	if fw <= 0 {
+		fw = maxW
+	}
+	if fh <= 0 {
+		fh = maxH
+	}
+	scale := min(maxW/fw, maxH/fh)
+	return fw * scale, fh * scale
+}
+
+func drawPDFPNG(pdf *fpdf.Fpdf, prefix, sha string, png []byte, x, y, w, h float64) {
+	name := prefix + sha
+	if len(name) > 20 {
+		name = name[:20]
+	}
+	opts := fpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
+	pdf.RegisterImageOptionsReader(name, opts, bytes.NewReader(png))
+	pdf.ImageOptions(name, x, y, w, h, false, opts, 0, "")
+}
+
+func (s *Service) checkPDFRateLimit(userID string, now time.Time) error {
+	if s.pdfLimiter != nil && !s.pdfLimiter.allow(userID, now) {
+		return api.Failure(429, "PDF_RATE_LIMITED", "Se generaron demasiados PDFs en pocos segundos. Esperá unos instantes y reintentá.")
+	}
+	return nil
+}
+
+func parseGrowthReference(raw string) (string, error) {
+	ref := strings.ToUpper(strings.TrimSpace(raw))
+	switch ref {
+	case "", "AUTO":
+		return "AUTO", nil
+	case "OMS", "DOWN", "BOTH", "PRETERM":
+		return ref, nil
+	default:
+		return "", api.Invalid("La referencia de curvas de crecimiento no es válida.")
+	}
+}
+
+func readBirthMeasurements(raw json.RawMessage) (*Measurements, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var personal struct {
+		Birth *Measurements `json:"birthMeasurements"`
+	}
+	if err := json.Unmarshal(raw, &personal); err != nil {
+		return nil, err
+	}
+	return personal.Birth, nil
+}
+
+func (d *clinicalPDFDoc) renderGrowthChartsSection(title string, charts []growth.PatientChart) {
+	if len(charts) == 0 {
+		return
+	}
+	d.room(growthChartHeight + 30)
+	d.sectionHeading(title)
+	for _, chart := range charts {
+		d.room(growthChartHeight)
+		renderVectorGrowthChart(d.pdf, d.translate, chart, pdfPageLeft, pdfPageWidth)
+	}
+}
+
 func newClinicalPDFDoc(docTitle, patientName string, generatedAt time.Time, zone *time.Location) (*clinicalPDFDoc, error) {
 	pdf := fpdf.NewCustom(&fpdf.InitType{OrientationStr: "P", UnitStr: "pt", Size: fpdf.SizeType{Wd: 595, Ht: 842}})
 	pdf.AliasNbPages("{nb}")
@@ -47,20 +143,9 @@ func newClinicalPDFDoc(docTitle, patientName string, generatedAt time.Time, zone
 	pdf.SetCellMargin(0)
 	pdf.SetAutoPageBreak(true, 44)
 
-	regular, err := clinicalFonts.ReadFile("fonts/DejaVuSansCondensed.ttf")
+	glyphFont, err := loadClinicalFonts(pdf)
 	if err != nil {
 		return nil, err
-	}
-	glyphFont, err := sfnt.Parse(regular)
-	if err != nil {
-		return nil, err
-	}
-	for style, file := range map[string]string{"": "DejaVuSansCondensed.ttf", "B": "DejaVuSansCondensed-Bold.ttf"} {
-		b, err := clinicalFonts.ReadFile("fonts/" + file)
-		if err != nil {
-			return nil, err
-		}
-		pdf.AddUTF8FontFromBytes("Clinical", style, b)
 	}
 
 	var glyphBuffer sfnt.Buffer
@@ -236,22 +321,8 @@ func (d *clinicalPDFDoc) renderEditorialHeader(docTitle, dateLabel, dateValue, a
 		authorW := pdfPageWidth
 		logoBottom := authorStartY
 		if hasLogo {
-			lw, lh := float64(logo.Width), float64(logo.Height)
-			if lw <= 0 {
-				lw = 56
-			}
-			if lh <= 0 {
-				lh = 56
-			}
-			scale := min(56.0/lw, 56.0/lh)
-			drawW, drawH := lw*scale, lh*scale
-			logoName := "hc-logo-" + logo.SHA256
-			if len(logoName) > 20 {
-				logoName = logoName[:20]
-			}
-			opts := fpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
-			d.pdf.RegisterImageOptionsReader(logoName, opts, bytes.NewReader(logo.PNG))
-			d.pdf.ImageOptions(logoName, pdfPageRight-drawW, authorStartY, drawW, drawH, false, opts, 0, "")
+			drawW, drawH := fitBox(logo.Width, logo.Height, 56.0, 56.0)
+			drawPDFPNG(d.pdf, "hc-logo-", logo.SHA256, logo.PNG, pdfPageRight-drawW, authorStartY, drawW, drawH)
 			logoBottom = authorStartY + drawH
 			authorW = pdfPageWidth - drawW - 16
 		}
@@ -452,7 +523,7 @@ func (d *clinicalPDFDoc) renderEncounterBlock(enc Encounter, zone *time.Location
 				keys = append(keys, k)
 			}
 		}
-		sort.Strings(keys)
+		slices.Sort(keys)
 		if len(keys) > 0 {
 			var calcParts []string
 			for _, k := range keys {
@@ -495,26 +566,12 @@ func (d *clinicalPDFDoc) renderFormattedNarrative(body string) {
 func (d *clinicalPDFDoc) renderSignatureBlock(sig *workspace.SignatureAsset, authorName, authorLicense string) {
 	if sig != nil {
 		stamp := strings.TrimSpace(sig.StampText)
-		w, h := float64(sig.Width), float64(sig.Height)
-		if w <= 0 {
-			w = 156
-		}
-		if h <= 0 {
-			h = 54
-		}
-		scale := min(156.0/w, 54.0/h)
-		drawW, drawH := w*scale, h*scale
+		drawW, drawH := fitBox(sig.Width, sig.Height, 156.0, 54.0)
 		d.room(drawH + 64)
 		d.pdf.Ln(16)
 		sigY := d.pdf.GetY()
 		sigX := (pdfPageRight - 182) + (182-drawW)/2
-		imgName := "hc-sig-" + sig.SHA256
-		if len(imgName) > 20 {
-			imgName = imgName[:20]
-		}
-		opts := fpdf.ImageOptions{ImageType: "PNG", ReadDpi: false}
-		d.pdf.RegisterImageOptionsReader(imgName, opts, bytes.NewReader(sig.ImagePNG))
-		d.pdf.ImageOptions(imgName, sigX, sigY, drawW, drawH, false, opts, 0, "")
+		drawPDFPNG(d.pdf, "hc-sig-", sig.SHA256, sig.ImagePNG, sigX, sigY, drawW, drawH)
 		lineY := sigY + drawH + 4
 		d.rule(pdfPageRight-182, pdfPageRight, lineY)
 		d.pdf.SetY(lineY + 5)

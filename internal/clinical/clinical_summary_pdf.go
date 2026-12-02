@@ -26,8 +26,8 @@ type clinicalSummaryPDFData struct {
 
 func (s *Service) ClinicalSummaryPDF(ctx context.Context, identity api.Identity, patientID, summaryID int64, sigMode string, sigID *int64) ([]byte, string, int64, error) {
 	now := time.Now()
-	if s.pdfLimiter != nil && !s.pdfLimiter.allow(identity.UserID, now) {
-		return nil, "", 0, api.Failure(429, "PDF_RATE_LIMITED", "Se generaron demasiados PDFs en pocos segundos. Esperá unos instantes y reintentá.")
+	if err := s.checkPDFRateLimit(identity.UserID, now); err != nil {
+		return nil, "", 0, err
 	}
 	data := clinicalSummaryPDFData{
 		GeneratedAt:   now,
@@ -61,19 +61,13 @@ func (s *Service) ClinicalSummaryPDF(ctx context.Context, identity api.Identity,
 		}
 		data.Summary = summary
 
-		if s.workspaces != nil {
-			sig, err := s.workspaces.ResolveSignature(ctx, tx, identity.UserID, sigMode, sigID)
-			if err != nil {
-				return err
-			}
-			data.Signature = sig
-			license, logo, err := s.workspaces.ResolvePrintConfig(ctx, tx, identity.UserID, identity.ClinicalLicense)
-			if err != nil {
-				return err
-			}
-			data.AuthorLicense = license
-			data.Logo = logo
+		license, logo, sig, err := s.resolvePrintAssets(ctx, tx, identity.UserID, identity.ClinicalLicense, sigMode, sigID)
+		if err != nil {
+			return err
 		}
+		data.AuthorLicense = license
+		data.Logo = logo
+		data.Signature = sig
 		return nil
 	})
 	if err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -82,7 +81,7 @@ func (s *Service) staffRecoveryEmail(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
-var staffEmailCode = regexp.MustCompile(`^[0-9]{6}$`)
+var staffEmailCode = portalCodePattern
 
 func (s *Service) staffRecoverEmail(w http.ResponseWriter, r *http.Request) error {
 	if err := s.staffOriginCheck(r); err != nil {

@@ -79,32 +79,34 @@ func Load() (Config, error) {
 	c.TLSCertFile = get("server.tls.cert-file", "DOCTORCHART_TLS_CERT_FILE", "")
 	c.TLSKeyFile = get("server.tls.key-file", "DOCTORCHART_TLS_KEY_FILE", "")
 	c.TLSPort = get("server.tls.port", "DOCTORCHART_TLS_PORT", "")
-	scheduleFlag := get("features.schedules.enabled", "SCHEDULES_ENABLED", "false")
-	if scheduleFlag != "true" && scheduleFlag != "false" {
-		return c, errors.New("Configuración inválida: SCHEDULES_ENABLED debe ser true o false.")
+	parseBool := func(raw, errMsg string) (bool, error) {
+		switch raw {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		default:
+			return false, errors.New(errMsg)
+		}
 	}
-	c.SchedulesEnabled = scheduleFlag == "true"
-	bookingFlag := get("features.bookings.enabled", "BOOKINGS_ENABLED", "false")
-	if bookingFlag != "true" && bookingFlag != "false" {
-		return c, errors.New("Configuración inválida: BOOKINGS_ENABLED debe ser true o false.")
+	if c.SchedulesEnabled, err = parseBool(get("features.schedules.enabled", "SCHEDULES_ENABLED", "false"), "Configuración inválida: SCHEDULES_ENABLED debe ser true o false."); err != nil {
+		return c, err
 	}
-	c.BookingsEnabled = bookingFlag == "true"
+	if c.BookingsEnabled, err = parseBool(get("features.bookings.enabled", "BOOKINGS_ENABLED", "false"), "Configuración inválida: BOOKINGS_ENABLED debe ser true o false."); err != nil {
+		return c, err
+	}
 	if c.BookingsEnabled && !c.SchedulesEnabled {
 		return c, errors.New("BOOKINGS_ENABLED requiere SCHEDULES_ENABLED.")
 	}
-	publicFlag := get("features.public-bookings.enabled", "PUBLIC_BOOKINGS_ENABLED", "false")
-	if publicFlag != "true" && publicFlag != "false" {
-		return c, errors.New("PUBLIC_BOOKINGS_ENABLED debe ser true o false")
+	if c.PublicBookingsEnabled, err = parseBool(get("features.public-bookings.enabled", "PUBLIC_BOOKINGS_ENABLED", "false"), "PUBLIC_BOOKINGS_ENABLED debe ser true o false"); err != nil {
+		return c, err
 	}
-	c.PublicBookingsEnabled = publicFlag == "true"
 	if c.PublicBookingsEnabled && !c.BookingsEnabled {
 		return c, errors.New("PUBLIC_BOOKINGS_ENABLED requiere BOOKINGS_ENABLED")
 	}
-	staffFlag := get("features.staff.enabled", "STAFF_ENABLED", "false")
-	if staffFlag != "true" && staffFlag != "false" {
-		return c, errors.New("STAFF_ENABLED debe ser true o false")
+	if c.StaffEnabled, err = parseBool(get("features.staff.enabled", "STAFF_ENABLED", "false"), "STAFF_ENABLED debe ser true o false"); err != nil {
+		return c, err
 	}
-	c.StaffEnabled = staffFlag == "true"
 	c.StaffOrigin = get("features.staff.origin", "STAFF_ORIGIN", "")
 	if c.StaffEnabled {
 		origin, e := url.Parse(c.StaffOrigin)
@@ -112,11 +114,11 @@ func Load() (Config, error) {
 			return c, errors.New("STAFF_ENABLED requiere BOOKINGS_ENABLED y STAFF_ORIGIN HTTPS exacto sin path")
 		}
 	}
-	notifyFlag := get("features.notifications.enabled", "NOTIFICATIONS_ENABLED", "false")
-	if notifyFlag != "true" && notifyFlag != "false" {
-		return c, errors.New("NOTIFICATIONS_ENABLED debe ser true o false")
+	notifyEnabled, err := parseBool(get("features.notifications.enabled", "NOTIFICATIONS_ENABLED", "false"), "NOTIFICATIONS_ENABLED debe ser true o false")
+	if err != nil {
+		return c, err
 	}
-	if notifyFlag == "true" {
+	if notifyEnabled {
 		c.Notifications = notifications.Config{
 			Enabled:           true,
 			Key:               get("notifications.key", "NOTIFICATIONS_KEY", ""),
@@ -137,11 +139,11 @@ func Load() (Config, error) {
 		}
 	}
 	c.Storage = storage.Config{Type: values["app.storage.type"], Directory: values["app.storage.studies-dir"], Endpoint: values["app.storage.s3.endpoint"], Bucket: values["app.storage.s3.bucket"], AccessKey: values["app.storage.s3.access-key"], SecretKey: values["app.storage.s3.secret-key"], Region: values["app.storage.s3.region"]}
-	transformValue := values["app.storage.allow-study-image-transformation"]
-	if transformValue != "true" && transformValue != "false" {
-		return c, errors.New("Configuración inválida: STUDIES_ALLOW_IMAGE_TRANSFORM debe ser true o false.")
+	allowStudyTransform, err := parseBool(values["app.storage.allow-study-image-transformation"], "Configuración inválida: STUDIES_ALLOW_IMAGE_TRANSFORM debe ser true o false.")
+	if err != nil {
+		return c, err
 	}
-	c.Storage.Converter = storage.ConverterConfig{URL: values["services.image-converter.url"], APIKey: values["services.image-converter.api-key"], AllowStudyTransformation: transformValue == "true"}
+	c.Storage.Converter = storage.ConverterConfig{URL: values["services.image-converter.url"], APIKey: values["services.image-converter.api-key"], AllowStudyTransformation: allowStudyTransform}
 	port, err := strconv.Atoi(c.Port)
 	if err != nil || port < 1 || port > 65535 {
 		return c, fmt.Errorf("Configuración inválida: PORT.")

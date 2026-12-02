@@ -118,7 +118,7 @@ func (a *publicAdmission) check(ctx context.Context, tx pgx.Tx, s *Service, work
 		return publicMissing()
 	}
 	if a.management == "reschedule" {
-		if !publicContextClinic(current, a.contextID, a.clinicID) {
+		if _, ok := publicContextClinic(current, a.contextID, a.clinicID); !ok {
 			return publicMissing()
 		}
 		return nil
@@ -127,20 +127,12 @@ func (a *publicAdmission) check(ctx context.Context, tx pgx.Tx, s *Service, work
 	if err != nil {
 		return err
 	}
-	if !publicContextClinic(current, a.contextID, a.clinicID) {
+	clinic, ok := publicContextClinic(current, a.contextID, a.clinicID)
+	if !ok {
 		return publicMissing()
 	}
 	a.doctor = current
-	found := false
-	for _, c := range current.Clinics {
-		if c.ID == a.clinicID {
-			a.clinic = c
-			found = true
-		}
-	}
-	if !found {
-		return publicMissing()
-	}
+	a.clinic = clinic
 	if err := checkPublicForm(current.Form, a.request.FormVersion, a.request.Answers); err != nil {
 		return err
 	}
@@ -297,7 +289,7 @@ func (s *Service) publicAvailability(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	if !publicContextClinic(d, selected, r.PathValue("publicClinicId")) {
+	if _, ok := publicContextClinic(d, selected, r.PathValue("publicClinicId")); !ok {
 		return publicMissing()
 	}
 	return s.availabilityFor(w, r, d.owner, &publicAdmission{doctorID: d.ID, clinicID: r.PathValue("publicClinicId"), doctor: d, contextID: selected})

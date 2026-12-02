@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
@@ -71,12 +70,11 @@ func parseWhatsAppConsultedAt(request map[string]any) (time.Time, error) {
 
 func parseWhatsAppContent(request map[string]any) (string, error) {
 	raw, ok := request["content"].(string)
-	if !ok || !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
+	if !ok {
 		return "", api.Failure(400, "CONTENT_REQUIRED", "Ingresá la descripción de la consulta.")
 	}
-	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
-	trimmed := strings.TrimSpace(normalized)
-	if api.JavaBlank(trimmed) {
+	trimmed, ok := normalizeMultilineText(raw)
+	if !ok || api.JavaBlank(trimmed) {
 		return "", api.Failure(400, "CONTENT_REQUIRED", "Ingresá la descripción de la consulta.")
 	}
 	if api.JavaLength(trimmed) > maxWhatsAppContentLength {
@@ -155,18 +153,10 @@ func (s *Service) CreateWhatsAppConsultation(ctx context.Context, userID string,
 		if err := lockPatient(ctx, tx, userID, patientID); err != nil {
 			return err
 		}
-		var workspaceID, contextID int64
-		if err := tx.QueryRow(ctx,
-			`SELECT workspace_id, specialty_context_id
-			FROM patients
-			WHERE id=$1 AND user_id=$2 AND specialty_context_id=$3 AND annulled_at IS NULL`,
-			patientID, userID, api.SpecialtyContextID(ctx)).Scan(&workspaceID, &contextID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return api.Failure(404, "PATIENT_NOT_FOUND", "No se encontró el paciente.")
-			}
+		workspaceID, contextID, err := patientWorkspaceScope(ctx, tx, userID, patientID)
+		if err != nil {
 			return err
 		}
-		var err error
 		result, err = scanWhatsAppConsultation(tx.QueryRow(ctx,
 			`INSERT INTO patient_whatsapp_consultations
 			(patient_id, workspace_id, specialty_context_id, author_user_id, consulted_at, content, created_at, updated_at, version)
@@ -246,34 +236,24 @@ func (s *Service) AnnulWhatsAppConsultation(ctx context.Context, userID string, 
 }
 
 func (s *Service) WhatsAppConsultationRoutes(mux *http.ServeMux) {
-	s.handle(mux, "GET /api/doctorchart/patients/{patientId}/whatsapp-consultations", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
+	s.handleClinicalRole(mux, "GET /api/doctorchart/patients/{patientId}/whatsapp-consultations", func(w http.ResponseWriter, r *http.Request) error {
 		patientID, err := pathID(r, "patientId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		items, err := s.ListWhatsAppConsultations(r.Context(), api.User(r.Context()).UserID, patientID)
 		clinicalReply(w, items, err, http.StatusOK)
+		return nil
 	})
 
-	s.handle(mux, "POST /api/doctorchart/patients/{patientId}/whatsapp-consultations", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
+	s.handleClinicalRole(mux, "POST /api/doctorchart/patients/{patientId}/whatsapp-consultations", func(w http.ResponseWriter, r *http.Request) error {
 		patientID, err := pathID(r, "patientId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		body, err := api.Decode(w, r)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		item, err := s.CreateWhatsAppConsultation(r.Context(), api.User(r.Context()).UserID, patientID, body)
 		if err == nil {
@@ -281,81 +261,53 @@ func (s *Service) WhatsAppConsultationRoutes(mux *http.ServeMux) {
 			w.Header().Set("Location", "/api/doctorchart/patients/"+strconv.FormatInt(patientID, 10)+"/whatsapp-consultations/"+strconv.FormatInt(item.ID, 10))
 		}
 		clinicalReply(w, item, err, http.StatusCreated)
+		return nil
 	})
 
-	s.handle(mux, "GET /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		patientID, err := pathID(r, "patientId")
+	s.handleClinicalRole(mux, "GET /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}", func(w http.ResponseWriter, r *http.Request) error {
+		patientID, id, err := pathIDPair(r, "patientId", "consultationId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id, err := pathID(r, "consultationId")
-		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		item, err := s.GetWhatsAppConsultation(r.Context(), api.User(r.Context()).UserID, patientID, id)
 		if err == nil {
 			accessReference(r.Context(), &item.ID, &item.PatientID, &item.Version)
 		}
 		clinicalReply(w, item, err, http.StatusOK)
+		return nil
 	})
 
-	s.handle(mux, "PUT /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		patientID, err := pathID(r, "patientId")
+	s.handleClinicalRole(mux, "PUT /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}", func(w http.ResponseWriter, r *http.Request) error {
+		patientID, id, err := pathIDPair(r, "patientId", "consultationId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id, err := pathID(r, "consultationId")
-		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		body, err := api.Decode(w, r)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		item, err := s.UpdateWhatsAppConsultation(r.Context(), api.User(r.Context()).UserID, patientID, id, body)
 		if err == nil {
 			accessReference(r.Context(), &item.ID, &item.PatientID, &item.Version)
 		}
 		clinicalReply(w, item, err, http.StatusOK)
+		return nil
 	})
 
-	s.handle(mux, "DELETE /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}", func(w http.ResponseWriter, r *http.Request) {
-		if err := prescriptionRole(r); err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		patientID, err := pathID(r, "patientId")
+	s.handleClinicalRole(mux, "DELETE /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}", func(w http.ResponseWriter, r *http.Request) error {
+		patientID, id, err := pathIDPair(r, "patientId", "consultationId")
 		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		id, err := pathID(r, "consultationId")
-		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		request, err := readAnnulment(w, r)
 		if err != nil {
-			api.WriteError(w, err)
-			return
+			return err
 		}
 		err = s.AnnulWhatsAppConsultation(r.Context(), api.User(r.Context()).UserID, patientID, id, request)
 		if err == nil {
 			accessReference(r.Context(), &id, &patientID, nil)
 		}
 		clinicalReply(w, nil, err, http.StatusNoContent)
+		return nil
 	})
 }

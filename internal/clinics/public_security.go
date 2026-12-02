@@ -3,12 +3,10 @@ package clinics
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 	"io"
 	"net/http"
@@ -21,15 +19,7 @@ import (
 var opaqueID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 var networkID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func newOpaqueID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic("secure random unavailable")
-	}
-	b[6] = (b[6] & 15) | 64
-	b[8] = (b[8] & 63) | 128
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
+func newOpaqueID() string { return api.MustNewUUID() }
 func publicMissing() error {
 	return api.Failure(404, "PUBLIC_PROFILE_NOT_FOUND", "El profesional o consultorio no está disponible para reservas online.")
 }

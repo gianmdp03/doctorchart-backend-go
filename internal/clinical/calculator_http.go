@@ -69,12 +69,47 @@ func calculatorRequest(w http.ResponseWriter, r *http.Request, execute bool) (ma
 	}
 	return request, nil
 }
+func scanCalculationCodes(ctx context.Context, tx pgx.Tx, query string, arg any, filter func(string) bool) ([]string, error) {
+	rows, err := tx.Query(ctx, query, arg)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	codes := []string{}
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		if filter == nil || filter(code) {
+			codes = append(codes, code)
+		}
+	}
+	return codes, rows.Err()
+}
+
+var calculatorPatientAliases = map[string][]string{
+	"creatinineMgDl":   {"creatinine", "serumcreatinine", "creatinina", "creatinina_serica", "creatininaserica", "cr"},
+	"serumCalciumMgDl": {"calcium", "serumcalcium", "calcio", "calcio_serico", "calcioserico", "ca"},
+	"serumAlbuminGDl":  {"albumin", "serumalbumin", "albumina", "albumina_serica", "albuminaserica", "alb"},
+}
+
+func fillCalculatorAliases(result map[string]any, raw json.RawMessage) {
+	for key, candidates := range calculatorPatientAliases {
+		if result[key] == nil {
+			if number := numericAlias(raw, candidates...); number != nil {
+				result[key] = number
+			}
+		}
+	}
+}
+
 func (s *Service) calculatorPreferences(ctx context.Context, tx pgx.Tx, user string, codes []string, replace bool) (map[string]any, error) {
 	if err := s.workspaces.Feature(ctx, tx, user, "CALCULATORS"); err != nil {
 		return nil, err
 	}
 	var workspaceID, specialtyID int64
-	err := tx.QueryRow(ctx, "SELECT w.id,c.specialty_id FROM doctor_workspaces w JOIN doctor_specialty_contexts c ON c.workspace_id=w.id WHERE w.user_id=$1 AND ($2::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$1)=1 OR c.id=$2) FOR UPDATE OF w", user, api.SpecialtyContextID(ctx)).Scan(&workspaceID, &specialtyID)
+	err := tx.QueryRow(ctx, "SELECT w.id,c.specialty_id FROM doctor_workspaces w JOIN doctor_specialty_contexts c ON c.workspace_id=w.id WHERE w.user_id=$1 AND "+specialtyScopeSQL("$1", "$2", "c.id")+" FOR UPDATE OF w", user, api.SpecialtyContextID(ctx)).Scan(&workspaceID, &specialtyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, api.Failure(409, "WORKSPACE_REQUIRED", "Configurá tu especialidad antes de elegir calculadoras.")
 	}
@@ -98,23 +133,11 @@ func (s *Service) calculatorPreferences(ctx context.Context, tx pgx.Tx, user str
 		return nil, err
 	}
 	if (replace || fresh) && codes == nil {
-		codes = []string{}
-		rows, err := tx.Query(ctx, "SELECT c.code FROM specialty_calculator_defaults d JOIN clinical_calculation_definitions c ON c.id=d.calculator_id WHERE d.specialty_id=$1 ORDER BY d.position", specialtyID)
+		codes, err = scanCalculationCodes(ctx, tx, "SELECT c.code FROM specialty_calculator_defaults d JOIN clinical_calculation_definitions c ON c.id=d.calculator_id WHERE d.specialty_id=$1 ORDER BY d.position", specialtyID, func(code string) bool {
+			_, ok := s.calculators[code]
+			return ok
+		})
 		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var code string
-			if err := rows.Scan(&code); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if _, ok := s.calculators[code]; ok {
-				codes = append(codes, code)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return nil, err
 		}
 	}
@@ -149,21 +172,8 @@ func (s *Service) calculatorPreferences(ctx context.Context, tx pgx.Tx, user str
 			}
 		}
 	} else {
-		codes = []string{}
-		rows, err := tx.Query(ctx, "SELECT c.code FROM doctor_calculator_selections d JOIN clinical_calculation_definitions c ON c.id=d.calculator_id WHERE d.preference_id=$1 ORDER BY d.position", id)
+		codes, err = scanCalculationCodes(ctx, tx, "SELECT c.code FROM doctor_calculator_selections d JOIN clinical_calculation_definitions c ON c.id=d.calculator_id WHERE d.preference_id=$1 ORDER BY d.position", id, nil)
 		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var code string
-			if err := rows.Scan(&code); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			codes = append(codes, code)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return nil, err
 		}
 	}
@@ -248,7 +258,7 @@ func (s *Service) CalculatorRoutes(mux *http.ServeMux) {
 			if err := s.workspaces.Feature(r.Context(), tx, api.User(r.Context()).UserID, "CALCULATORS"); err != nil {
 				return err
 			}
-			rows, err := tx.Query(r.Context(), "SELECT id,code,name,short_name,category,category_label,description,evidence_reference,summary_formula,required_parameters,result_unit,is_system,display_order FROM clinical_calculation_definitions ORDER BY display_order,id")
+			rows, err := tx.Query(r.Context(), "SELECT id,code,name,short_name,category,category_label,description,evidence_reference,summary_formula,required_parameters,result_unit,display_order FROM clinical_calculation_definitions ORDER BY display_order,id")
 			if err != nil {
 				return err
 			}
@@ -258,9 +268,8 @@ func (s *Service) CalculatorRoutes(mux *http.ServeMux) {
 				var code, name, category, label string
 				var short, description, evidence, formula, unit *string
 				var parameters json.RawMessage
-				var system bool
 				var order int
-				if err := rows.Scan(&id, &code, &name, &short, &category, &label, &description, &evidence, &formula, &parameters, &unit, &system, &order); err != nil {
+				if err := rows.Scan(&id, &code, &name, &short, &category, &label, &description, &evidence, &formula, &parameters, &unit, &order); err != nil {
 					return err
 				}
 				if _, ok := s.calculators[code]; !ok {
@@ -435,7 +444,6 @@ func (s *Service) calculatorAutofill(ctx context.Context, tx pgx.Tx, user string
 		result["weightKg"] = patient.Measurements.Weight
 		result["heightCm"] = patient.Measurements.Height
 	}
-	aliases := map[string][]string{"creatinineMgDl": {"creatinine", "serumcreatinine", "creatinina", "creatinina_serica", "creatininaserica", "cr"}, "serumCalciumMgDl": {"calcium", "serumcalcium", "calcio", "calcio_serico", "calcioserico", "ca"}, "serumAlbuminGDl": {"albumin", "serumalbumin", "albumina", "albumina_serica", "albuminaserica", "alb"}}
 	rows, err := tx.Query(ctx, "SELECT encounter_date,id,vital_signs,form_values FROM clinical_encounters WHERE patient_id=$1 AND annulled_at IS NULL AND encounter_date<=$2 AND (encounter_date AT TIME ZONE $4)::date>=$3::date ORDER BY encounter_date DESC,id DESC", id, time.Now().UTC(), patient.BirthDate, s.viewZone(ctx).String())
 	if err != nil {
 		return nil, err
@@ -461,23 +469,11 @@ func (s *Service) calculatorAutofill(ctx context.Context, tx pgx.Tx, user string
 				result[key] = vitalValues[key]
 			}
 		}
-		for key, candidates := range aliases {
-			if result[key] == nil {
-				if number := numericAlias(values, candidates...); number != nil {
-					result[key] = number
-				}
-			}
-		}
+		fillCalculatorAliases(result, values)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for key, candidates := range aliases {
-		if result[key] == nil {
-			if number := numericAlias(patient.Values, candidates...); number != nil {
-				result[key] = number
-			}
-		}
-	}
+	fillCalculatorAliases(result, patient.Values)
 	return result, nil
 }

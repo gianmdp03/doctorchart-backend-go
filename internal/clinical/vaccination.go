@@ -1,11 +1,12 @@
 package clinical
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -68,13 +69,18 @@ func vaccinationError(message string) error {
 func doseMissing() error {
 	return api.Failure(404, "VACCINATION_DOSE_NOT_FOUND", "No se encontró la dosis del calendario.")
 }
-func loadCalendar(ctx context.Context, tx pgx.Tx) (calendar, error) {
-	var result calendar
-	var raw []byte
+func loadCalendarRaw(ctx context.Context, tx pgx.Tx) (json.RawMessage, error) {
+	var raw json.RawMessage
 	err := tx.QueryRow(ctx, "SELECT definition FROM vaccination_calendars WHERE id=$1", calendarID).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return result, api.Failure(503, "VACCINATION_CALENDAR_UNAVAILABLE", "No se pudo cargar el calendario de vacunación.")
+		return nil, api.Failure(503, "VACCINATION_CALENDAR_UNAVAILABLE", "No se pudo cargar el calendario de vacunación.")
 	}
+	return raw, err
+}
+
+func loadCalendar(ctx context.Context, tx pgx.Tx) (calendar, error) {
+	var result calendar
+	raw, err := loadCalendarRaw(ctx, tx)
 	if err != nil {
 		return result, err
 	}
@@ -165,18 +171,17 @@ func (s *Service) schedule(ctx context.Context, tx pgx.Tx, p Patient, cal calend
 		}
 	}
 	rank := map[string]int{"APLICADA": 0, "PENDIENTE": 1, "ACTUAL": 2, "FUTURA": 3}
-	sort.SliceStable(doses, func(i, j int) bool {
-		a, b := doses[i], doses[j]
-		if a.Status != b.Status {
-			return rank[a.Status] < rank[b.Status]
+	slices.SortStableFunc(doses, func(a, b Dose) int {
+		if c := cmp.Compare(rank[a.Status], rank[b.Status]); c != 0 {
+			return c
 		}
 		if a.Status == "APLICADA" {
-			return false
+			return 0
 		}
-		if a.From != b.From {
-			return a.From < b.From
+		if c := cmp.Compare(a.From, b.From); c != 0 {
+			return c
 		}
-		return a.To < b.To
+		return cmp.Compare(a.To, b.To)
 	})
 	return Schedule{p.ID, p.Version, cal.ID, todayText, *months, monthLabel(*months), doses}, nil
 }
@@ -226,7 +231,7 @@ func (s *Service) SaveVaccination(ctx context.Context, userID string, patientID 
 			return err
 		}
 		if p.Version != *expected {
-			return api.Failure(409, "VERSION_CONFLICT", "El registro cambió. Actualizá los datos antes de guardar.")
+			return versionConflict()
 		}
 		cal, err := loadCalendar(ctx, tx)
 		if err != nil {
@@ -344,22 +349,18 @@ func (s *Service) SaveVaccination(ctx context.Context, userID string, patientID 
 }
 func (s *Service) VaccinationRoutes(mux *http.ServeMux) {
 	s.handle(mux, "GET /api/doctorchart/patients/{id}/vaccinations", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil {
-			api.WriteError(w, api.Invalid("La solicitud contiene datos inválidos."))
-			return
-		}
-		result, err := s.Vaccinations(r.Context(), api.User(r.Context()).UserID, id)
+		id, err := pathID(r, "id")
 		if err != nil {
 			api.WriteError(w, err)
 			return
 		}
-		api.WriteJSON(w, 200, result)
+		result, err := s.Vaccinations(r.Context(), api.User(r.Context()).UserID, id)
+		clinicalReply(w, result, err, 200)
 	})
 	s.handle(mux, "PUT /api/doctorchart/patients/{id}/vaccinations/{applicationId}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := pathID(r, "id")
 		if err != nil {
-			api.WriteError(w, api.Invalid("La solicitud contiene datos inválidos."))
+			api.WriteError(w, err)
 			return
 		}
 		request, err := api.Decode(w, r)
@@ -368,10 +369,6 @@ func (s *Service) VaccinationRoutes(mux *http.ServeMux) {
 			return
 		}
 		result, err := s.SaveVaccination(r.Context(), api.User(r.Context()).UserID, id, r.PathValue("applicationId"), request)
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		api.WriteJSON(w, 200, result)
+		clinicalReply(w, result, err, 200)
 	})
 }

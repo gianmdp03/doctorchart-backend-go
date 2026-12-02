@@ -1,6 +1,9 @@
 package wizard
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // AffiliateFieldKey is the canonical system field key for the patient's health insurance affiliate number.
 const AffiliateFieldKey = "sys_insurance_affiliate"
@@ -68,10 +71,7 @@ func EnsurePatientAffiliateField(form map[string]any) map[string]any {
 		return form
 	}
 
-	next := make(map[string]any, len(form))
-	for k, v := range form {
-		next[k] = v
-	}
+	next := maps.Clone(form)
 	updatedCategories := make([]any, len(categories))
 	for i, rawCategory := range categories {
 		if i != profileIdx {
@@ -79,10 +79,7 @@ func EnsurePatientAffiliateField(form map[string]any) map[string]any {
 			continue
 		}
 		category := object(rawCategory)
-		copiedCategory := make(map[string]any, len(category))
-		for k, v := range category {
-			copiedCategory[k] = v
-		}
+		copiedCategory := maps.Clone(category)
 		origFields := list(category["fields"])
 		newFields := make([]any, 0, len(origFields)+1)
 		inserted := false

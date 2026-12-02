@@ -1,6 +1,9 @@
 package wizard
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 const PerinatalCategoryKey = "perinatal_history"
 
@@ -177,20 +180,14 @@ func EnsurePerinatalGrowthFields(form map[string]any) map[string]any {
 		return form
 	}
 
-	next := make(map[string]any, len(form))
-	for k, v := range form {
-		next[k] = v
-	}
+	next := maps.Clone(form)
 	updatedCategories := make([]any, len(categories))
 	for i, rawCategory := range categories {
 		if i != perinatalIdx {
 			updatedCategories[i] = rawCategory
 			continue
 		}
-		copiedCategory := make(map[string]any, len(category))
-		for k, v := range category {
-			copiedCategory[k] = v
-		}
+		copiedCategory := maps.Clone(category)
 		copiedCategory["fields"] = fields
 		updatedCategories[i] = copiedCategory
 	}

@@ -318,19 +318,10 @@ func (s *Service) availabilityFor(w http.ResponseWriter, r *http.Request, user s
 		if !current.published {
 			return publicMissing()
 		}
-		if !publicContextClinic(current, public.contextID, public.clinicID) {
+		if _, ok := publicContextClinic(current, public.contextID, public.clinicID); !ok {
 			return publicMissing()
 		}
 		selectedContext = public.contextID
-		found := false
-		for _, c := range current.Clinics {
-			if c.ID == public.clinicID {
-				found = true
-			}
-		}
-		if !found {
-			return publicMissing()
-		}
 	}
 	agenda, err := readAgenda(ctx, tx, clinic.ID)
 	if err != nil {

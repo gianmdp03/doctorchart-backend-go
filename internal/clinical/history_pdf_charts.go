@@ -27,6 +27,21 @@ func encounterGrowthCharts(refs *growth.References, patient Patient, enc Encount
 	return encounterGrowthChartsWithPreterm(refs, nil, patient, enc, zone, reference)
 }
 
+func buildPDFGrowthCharts(refs *growth.References, preterm *growth.PretermReferences, patient Patient, sex string, ageDays int, observations []growth.Observation, reference string, includeDown bool) ([]growth.PatientChart, error) {
+	var charts []growth.PatientChart
+	if reference != "DOWN" && reference != "PRETERM" {
+		for _, chart := range refs.PatientCharts(sex, ageDays, observations) {
+			if len(chart.Points) > 0 {
+				charts = append(charts, chart)
+			}
+		}
+	}
+	if includeDown {
+		charts = append(charts, downChartsForPatient(patient.BirthDate, sex, observations)...)
+	}
+	return appendPretermPDFCharts(charts, preterm, patient, sex, ageDays, observations, reference)
+}
+
 func encounterGrowthChartsWithPreterm(refs *growth.References, preterm *growth.PretermReferences, patient Patient, enc Encounter, zone *time.Location, reference string) ([]growth.PatientChart, error) {
 	m := enc.Measurements
 	if m.Weight == nil && m.Height == nil && m.Head == nil {
@@ -57,28 +72,12 @@ func encounterGrowthChartsWithPreterm(refs *growth.References, preterm *growth.P
 		Weight: m.Weight, Height: m.Height, Head: m.Head,
 		Mode: growth.ResolveMeasurementMode(mode, days),
 	}}
-
-	var charts []growth.PatientChart
-	if reference != "DOWN" && reference != "PRETERM" {
-		for _, chart := range refs.PatientCharts(sex, days, observations) {
-			if len(chart.Points) > 0 {
-				charts = append(charts, chart)
-			}
-		}
-	}
 	includeDown := reference == "DOWN" || reference == "BOTH"
 	if reference == "AUTO" && enc.Diagnosis != nil {
 		diagnosis := strings.ToLower(*enc.Diagnosis)
 		includeDown = strings.Contains(diagnosis, "síndrome de down") || strings.Contains(diagnosis, "trisomía 21")
 	}
-	if includeDown {
-		charts = append(charts, downChartsForPatient(patient.BirthDate, sex, observations)...)
-	}
-	charts, err = appendPretermPDFCharts(charts, preterm, patient, sex, days, observations, reference)
-	if err != nil {
-		return nil, err
-	}
-	return charts, nil
+	return buildPDFGrowthCharts(refs, preterm, patient, sex, days, observations, reference, includeDown)
 }
 
 func appendPretermPDFCharts(charts []growth.PatientChart, preterm *growth.PretermReferences, patient Patient, sex string, ageDays int, observations []growth.Observation, reference string) ([]growth.PatientChart, error) {
@@ -230,19 +229,19 @@ func renderVectorGrowthChart(pdf *fpdf.Fpdf, translate func(string) string, char
 	const cardHeight = growthChartHeight
 	top := pdf.GetY()
 	// Outer paper card
-	pdf.SetDrawColor(213, 222, 217)
-	pdf.SetFillColor(255, 255, 255)
+	pdf.SetDrawColor(pdfBorder[0], pdfBorder[1], pdfBorder[2])
+	pdf.SetFillColor(pdfWhite[0], pdfWhite[1], pdfWhite[2])
 	pdf.SetLineWidth(0.6)
 	pdf.RoundedRect(left, top, width, cardHeight, 4, "1234", "FD")
 
 	// Title & Reference
 	pdf.SetFont("Clinical", "B", 9.5)
-	pdf.SetTextColor(28, 43, 42)
+	pdf.SetTextColor(pdfInk[0], pdfInk[1], pdfInk[2])
 	pdf.SetXY(left+10, top+8)
 	pdf.CellFormat(width-170, 13, translate(chart.Definition.Title), "", 0, "L", false, 0, "")
 
 	pdf.SetFont("Clinical", "", 7.5)
-	pdf.SetTextColor(74, 93, 91)
+	pdf.SetTextColor(pdfMuted[0], pdfMuted[1], pdfMuted[2])
 	pdf.SetXY(left+width-165, top+8)
 	pdf.CellFormat(155, 13, translate(strings.Replace(chart.Definition.Reference, "WHO ", "OMS ", 1)), "", 0, "R", false, 0, "")
 

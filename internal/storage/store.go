@@ -4,15 +4,12 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,8 +24,6 @@ import (
 
 // MaxBytes bounds original uploads: 10 MB in decimal units.
 const MaxBytes = 10_000_000
-
-var storageKey = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 type Config struct {
 	Managed                                                         *common.Config
@@ -161,19 +156,10 @@ func checkAncestors(path string) error {
 	}
 }
 func validateKey(key string) error {
-	if !storageKey.MatchString(key) {
+	if !api.IsUUID(key) {
 		return api.Failure(409, "INVALID_STUDY_STORAGE_KEY", "El archivo del estudio no está disponible.")
 	}
 	return nil
-}
-func newKey() (string, error) {
-	value := make([]byte, 16)
-	if _, err := rand.Read(value); err != nil {
-		return "", err
-	}
-	value[6] = value[6]&15 | 64
-	value[8] = value[8]&63 | 128
-	return fmt.Sprintf("%x-%x-%x-%x-%x", value[:4], value[4:6], value[6:8], value[8:10], value[10:]), nil
 }
 func (s *Store) Save(ctx context.Context, name string, input io.Reader) (File, error) {
 	upload, err := s.BeginUpload(ctx)
@@ -225,7 +211,7 @@ func (s *Store) save(ctx context.Context, name string, input io.Reader) (File, e
 	if err != nil {
 		return File{}, err
 	}
-	key, err := newKey()
+	key, err := api.NewUUID()
 	if err != nil {
 		return File{}, unavailable()
 	}
@@ -440,7 +426,7 @@ func (s *Store) Candidates(ctx context.Context, cutoff time.Time, visit func(str
 			}
 			for _, object := range response.Contents {
 				key := aws.ToString(object.Key)
-				if storageKey.MatchString(key) && object.LastModified != nil && object.LastModified.Before(cutoff) {
+				if api.IsUUID(key) && object.LastModified != nil && object.LastModified.Before(cutoff) {
 					if err := visit(key); err != nil {
 						return err
 					}
@@ -463,7 +449,7 @@ func (s *Store) Candidates(ctx context.Context, cutoff time.Time, visit func(str
 			return err
 		}
 		for _, entry := range entries {
-			if !storageKey.MatchString(entry.Name()) {
+			if !api.IsUUID(entry.Name()) {
 				continue
 			}
 			info, err := entry.Info()
@@ -506,12 +492,6 @@ func (s *Store) Flush(ctx context.Context) error {
 }
 func (s *Store) RecoveryMode() bool {
 	return s.library != nil && s.library.Manager.Config.Policy.RecoveryMode
-}
-func (s *Store) PruneRecovery(ctx context.Context) error {
-	if s.library == nil {
-		return nil
-	}
-	return s.library.PruneRecovery(ctx)
 }
 func mediaReadError(err error) error {
 	if err == nil {

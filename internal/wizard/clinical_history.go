@@ -1,23 +1,20 @@
 package wizard
 
 import (
-	_ "embed"
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 )
 
-//go:embed clinical-history.json
-var clinicalHistoryJSON []byte
-
 // WithClinicalHistory makes the former system history block specialty-owned.
 // It never adds missing categories or fields: a deliberate removal stays removed.
 // Stored snapshots and values are left intact.
 func WithClinicalHistory(form map[string]any) map[string]any {
-	next := make(map[string]any, len(form)+1)
-	for k, v := range form {
-		next[k] = v
+	next := maps.Clone(form)
+	if next == nil {
+		next = map[string]any{}
 	}
 	categories := append([]any{}, list(form["categories"])...)
 	for i, raw := range categories {
@@ -25,17 +22,11 @@ func WithClinicalHistory(form map[string]any) map[string]any {
 		if category["key"] != "sys_clinical_history" {
 			continue
 		}
-		copyCategory := make(map[string]any, len(category))
-		for k, v := range category {
-			copyCategory[k] = v
-		}
+		copyCategory := maps.Clone(category)
 		delete(copyCategory, "system")
 		fields := make([]any, 0, len(list(category["fields"])))
 		for _, rawField := range list(category["fields"]) {
-			copyField := make(map[string]any)
-			for k, v := range object(rawField) {
-				copyField[k] = v
-			}
+			copyField := maps.Clone(object(rawField))
 			delete(copyField, "system")
 			fields = append(fields, copyField)
 		}

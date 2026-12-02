@@ -29,7 +29,5 @@ func (s *Service) documentZone(name string) *time.Location {
 }
 
 func (s *Service) calculateForZone(ctx context.Context, code string, input map[string]any, now time.Time) (calculationResult, error) {
-	local := *s
-	local.zone = s.viewZone(ctx)
-	return local.calculate(code, input, now)
+	return s.calculateInZone(code, input, now, s.viewZone(ctx))
 }

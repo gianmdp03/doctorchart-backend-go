@@ -69,16 +69,12 @@ func parseCompleteHistoryDate(raw string) (string, error) {
 
 func (s *Service) CompleteClinicalHistoryPDF(ctx context.Context, identity api.Identity, patientID int64, opts CompleteHistoryOptions) ([]byte, string, error) {
 	now := time.Now()
-	if s.pdfLimiter != nil && !s.pdfLimiter.allow(identity.UserID, now) {
-		return nil, "", api.Failure(429, "PDF_RATE_LIMITED", "Se generaron demasiados PDFs en pocos segundos. Esperá unos instantes y reintentá.")
+	if err := s.checkPDFRateLimit(identity.UserID, now); err != nil {
+		return nil, "", err
 	}
-	growthRef := strings.ToUpper(strings.TrimSpace(opts.GrowthReference))
-	switch growthRef {
-	case "", "AUTO":
-		growthRef = "AUTO"
-	case "OMS", "DOWN", "BOTH", "PRETERM":
-	default:
-		return nil, "", api.Invalid("La referencia de curvas de crecimiento no es válida.")
+	growthRef, err := parseGrowthReference(opts.GrowthReference)
+	if err != nil {
+		return nil, "", err
 	}
 	fromDate, err := parseCompleteHistoryDate(opts.From)
 	if err != nil {
@@ -150,19 +146,13 @@ func (s *Service) CompleteClinicalHistoryPDF(ctx context.Context, identity api.I
 			return err
 		}
 
-		if s.workspaces != nil {
-			sig, err := s.workspaces.ResolveSignature(ctx, tx, identity.UserID, opts.SignatureMode, opts.SignatureID)
-			if err != nil {
-				return err
-			}
-			data.Signature = sig
-			license, logo, err := s.workspaces.ResolvePrintConfig(ctx, tx, identity.UserID, identity.ClinicalLicense)
-			if err != nil {
-				return err
-			}
-			data.AuthorLicense = license
-			data.Logo = logo
+		license, logo, sig, err := s.resolvePrintAssets(ctx, tx, identity.UserID, identity.ClinicalLicense, opts.SignatureMode, opts.SignatureID)
+		if err != nil {
+			return err
 		}
+		data.AuthorLicense = license
+		data.Logo = logo
+		data.Signature = sig
 
 		if opts.IncludeVaccinations && s.hasFeature(ctx, tx, identity.UserID, "PATIENT_VACCINATION") {
 			cal, err := loadCalendar(ctx, tx)
@@ -325,13 +315,8 @@ func (s *Service) completeHistoryGrowthCharts(ctx context.Context, tx pgx.Tx, pa
 		})
 	}
 
-	if len(patient.Personal) > 0 && string(patient.Personal) != "null" {
-		var personal struct {
-			Birth *Measurements `json:"birthMeasurements"`
-		}
-		if json.Unmarshal(patient.Personal, &personal) == nil && personal.Birth != nil {
-			appendObs("BIRTH", nil, patient.BirthDate, *personal.Birth, "")
-		}
+	if birth, err := readBirthMeasurements(patient.Personal); err == nil && birth != nil {
+		appendObs("BIRTH", nil, patient.BirthDate, *birth, "")
 	}
 
 	rows, err := tx.Query(ctx, `SELECT id,encounter_date,weight_kg,height_cm,head_circumference_cm,form_values FROM clinical_encounters WHERE patient_id=$1 AND annulled_at IS NULL ORDER BY encounter_date ASC, id ASC`, patient.ID)
@@ -362,14 +347,6 @@ func (s *Service) completeHistoryGrowthCharts(ctx context.Context, tx pgx.Tx, pa
 		return nil, nil
 	}
 
-	var charts []growth.PatientChart
-	if reference != "DOWN" && reference != "PRETERM" {
-		for _, chart := range s.growth.PatientCharts(sex, ageDays, observations) {
-			if len(chart.Points) > 0 {
-				charts = append(charts, chart)
-			}
-		}
-	}
 	includeDown := reference == "DOWN" || reference == "BOTH"
 	if reference == "AUTO" {
 		for _, enc := range encounters {
@@ -382,14 +359,7 @@ func (s *Service) completeHistoryGrowthCharts(ctx context.Context, tx pgx.Tx, pa
 			}
 		}
 	}
-	if includeDown {
-		charts = append(charts, downChartsForPatient(patient.BirthDate, sex, observations)...)
-	}
-	charts, err = appendPretermPDFCharts(charts, s.preterm, patient, sex, ageDays, observations, reference)
-	if err != nil {
-		return nil, err
-	}
-	return charts, nil
+	return buildPDFGrowthCharts(s.growth, s.preterm, patient, sex, ageDays, observations, reference, includeDown)
 }
 
 func renderCompleteClinicalHistoryPDF(data completeHistoryPDFData) ([]byte, error) {
@@ -452,14 +422,7 @@ func renderCompleteClinicalHistoryPDF(data completeHistoryPDFData) ([]byte, erro
 		}
 	}
 
-	if len(data.Charts) > 0 {
-		doc.room(growthChartHeight + 30)
-		doc.sectionHeading("Curvas de crecimiento")
-		for _, chart := range data.Charts {
-			doc.room(growthChartHeight)
-			renderVectorGrowthChart(doc.pdf, doc.translate, chart, pdfPageLeft, pdfPageWidth)
-		}
-	}
+	doc.renderGrowthChartsSection("Curvas de crecimiento", data.Charts)
 
 	if len(data.Studies) > 0 {
 		doc.sectionHeading(fmt.Sprintf("Estudios realizados (%d)", len(data.Studies)))
@@ -533,11 +496,6 @@ func (s *Service) completeHistoryPrintRoute(mux *http.ServeMux) {
 			return
 		}
 		accessReference(r.Context(), &patientID, &patientID, nil)
-		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", `inline; filename="`+filename+`"`)
-		w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
-		w.Header().Set("Content-Length", fmt.Sprint(len(pdfBytes)))
-		w.WriteHeader(200)
-		_, _ = w.Write(pdfBytes)
+		writeInlinePDF(w, filename, pdfBytes)
 	})
 }

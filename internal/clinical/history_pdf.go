@@ -108,16 +108,12 @@ func formatCustomValue(raw any, field map[string]any) string {
 
 func (s *Service) ClinicalHistoryPDF(ctx context.Context, identity api.Identity, patientID int64, encounterID int64, sigMode string, sigID *int64, growthRef string) ([]byte, string, error) {
 	now := time.Now()
-	if s.pdfLimiter != nil && !s.pdfLimiter.allow(identity.UserID, now) {
-		return nil, "", api.Failure(429, "PDF_RATE_LIMITED", "Se generaron demasiados PDFs en pocos segundos. Esperá unos instantes y reintentá.")
+	if err := s.checkPDFRateLimit(identity.UserID, now); err != nil {
+		return nil, "", err
 	}
-	growthRef = strings.ToUpper(strings.TrimSpace(growthRef))
-	switch growthRef {
-	case "", "AUTO":
-		growthRef = "AUTO"
-	case "OMS", "DOWN", "BOTH", "PRETERM":
-	default:
-		return nil, "", api.Invalid("La referencia de curvas de crecimiento no es válida.")
+	growthRef, err := parseGrowthReference(growthRef)
+	if err != nil {
+		return nil, "", err
 	}
 
 	data := clinicalHistoryPDFData{
@@ -125,7 +121,7 @@ func (s *Service) ClinicalHistoryPDF(ctx context.Context, identity api.Identity,
 		AuthorName:    strings.TrimSpace(identity.ClinicalName),
 		AuthorLicense: strings.TrimSpace(identity.ClinicalLicense),
 	}
-	err := s.transaction(ctx, true, func(tx pgx.Tx) error {
+	err = s.transaction(ctx, true, func(tx pgx.Tx) error {
 		patient, err := ownedPatient(ctx, tx, identity.UserID, patientID)
 		if err != nil {
 			return err
@@ -144,25 +140,19 @@ func (s *Service) ClinicalHistoryPDF(ctx context.Context, identity api.Identity,
 		}
 		data.Encounter = enc
 
-		if s.workspaces != nil {
-			sig, err := s.workspaces.ResolveSignature(ctx, tx, identity.UserID, sigMode, sigID)
-			if err != nil {
-				return err
-			}
-			data.Signature = sig
-			license, logo, err := s.workspaces.ResolvePrintConfig(ctx, tx, identity.UserID, identity.ClinicalLicense)
-			if err != nil {
-				return err
-			}
-			data.AuthorLicense = license
-			data.Logo = logo
+		license, logo, sig, err := s.resolvePrintAssets(ctx, tx, identity.UserID, identity.ClinicalLicense, sigMode, sigID)
+		if err != nil {
+			return err
+		}
+		data.AuthorLicense = license
+		data.Logo = logo
+		data.Signature = sig
 
-			if err := s.workspaces.Feature(ctx, tx, identity.UserID, "GROWTH"); err != nil {
-				var failure *api.Error
-				if errors.As(err, &failure) && failure.Code == "FEATURE_UNAVAILABLE" {
-					return nil
-				}
+		if s.workspaces != nil {
+			if ok, err := s.optionalFeature(ctx, tx, identity.UserID, "GROWTH"); err != nil {
 				return err
+			} else if !ok {
+				return nil
 			}
 		}
 		data.Charts, err = encounterGrowthChartsWithPreterm(s.growth, s.preterm, patient, enc, data.Zone, growthRef)
@@ -196,14 +186,7 @@ func renderClinicalHistoryPDF(data clinicalHistoryPDFData) ([]byte, error) {
 	doc.renderPatientCard(data.Patient, data.Encounter.instant.In(data.Zone), "Edad en la consulta")
 	doc.renderEncounterBlock(data.Encounter, data.Zone, true)
 
-	if len(data.Charts) > 0 {
-		doc.room(growthChartHeight + 30)
-		doc.sectionHeading("Curvas de crecimiento de la consulta")
-		for _, chart := range data.Charts {
-			doc.room(growthChartHeight)
-			renderVectorGrowthChart(doc.pdf, doc.translate, chart, pdfPageLeft, pdfPageWidth)
-		}
-	}
+	doc.renderGrowthChartsSection("Curvas de crecimiento de la consulta", data.Charts)
 
 	doc.renderSignatureBlock(data.Signature, data.AuthorName, data.AuthorLicense)
 	return doc.bytes("No se pudo generar el PDF de la consulta: ")

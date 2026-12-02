@@ -85,12 +85,13 @@ type encounterDashboard struct {
 	PatientActivity dashboardPatientActivity `json:"patientActivity"`
 }
 
-const dashboardPatientScope = `p.user_id=$1 AND p.annulled_at IS NULL AND (
-	p.specialty_context_id=$2 OR $2::bigint=0 AND (
-		SELECT count(*) FROM doctor_specialty_contexts scope_c
-		JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id
-		WHERE scope_w.user_id=$1
-	)=1)`
+var likeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+func escapeLikePattern(value string) string {
+	return "%" + likeEscaper.Replace(strings.ToLower(value)) + "%"
+}
+
+var dashboardPatientScope = `p.user_id=$1 AND p.annulled_at IS NULL AND ` + specialtyScopeSQL("$1", "$2", "p.specialty_context_id")
 
 func (activity *dashboardPatientActivity) readWithoutEncounters(ctx context.Context, tx pgx.Tx, owner string, specialtyContextID int64) error {
 	rows, err := tx.Query(ctx, `SELECT p.id, p.full_name, count(*) OVER()
@@ -121,11 +122,11 @@ func (s *Service) encounterQueryRoutes(mux *http.ServeMux) {
 		if err == nil && api.JavaLength(search) > 200 {
 			err = listError("La búsqueda admite hasta 200 caracteres.")
 		}
-		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(search)) + "%"
+		pattern := escapeLikePattern(search)
 		var result any
 		if err == nil {
 			err = s.readSnapshot(r.Context(), func(tx pgx.Tx) error {
-				where := `p.user_id=$1 AND ($3::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$1)=1 OR p.specialty_context_id=$3) AND (lower(p.full_name) LIKE $2 ESCAPE '!' OR lower(e.chief_complaint) LIKE $2 ESCAPE '!' OR lower(e.primary_diagnosis_description) LIKE $2 ESCAPE '!' OR lower(e.primary_diagnosis_code) LIKE $2 ESCAPE '!')`
+				where := `p.user_id=$1 AND ` + specialtyScopeSQL("$1", "$3", "p.specialty_context_id") + ` AND (lower(p.full_name) LIKE $2 ESCAPE '!' OR lower(e.chief_complaint) LIKE $2 ESCAPE '!' OR lower(e.primary_diagnosis_description) LIKE $2 ESCAPE '!' OR lower(e.primary_diagnosis_code) LIKE $2 ESCAPE '!')`
 				var total int64
 				args := []any{api.User(r.Context()).UserID, pattern, api.SpecialtyContextID(r.Context())}
 				if err := tx.QueryRow(r.Context(), "SELECT count(*)"+encounterFrom+"WHERE "+where, args...).Scan(&total); err != nil {

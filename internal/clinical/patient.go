@@ -165,37 +165,20 @@ func normalizePatientHistory(p *Patient) error {
 		if err != nil {
 			return err
 		}
-		value := map[string]any{}
-		for _, key := range field.keys {
-			if v := old[key]; v != nil {
-				value[key] = v
-			}
-		}
+		value := pickKeys(old, field.keys)
 		if field.raw == &p.Personal && value["birthMeasurements"] != nil {
 			birth, ok := value["birthMeasurements"].(map[string]any)
 			if !ok {
 				return fmt.Errorf("invalid birth measurements record")
 			}
-			measurements := map[string]any{}
-			for _, key := range []string{"weightKg", "heightCm", "headCircumferenceCm"} {
-				if v := birth[key]; v != nil {
-					measurements[key] = v
-				}
-			}
-			value["birthMeasurements"] = measurements
+			value["birthMeasurements"] = pickKeys(birth, []string{"weightKg", "heightCm", "headCircumferenceCm"})
 		}
 		if field.raw == &p.Personal && value["perinatalInfo"] != nil {
 			perinatal, ok := value["perinatalInfo"].(map[string]any)
 			if !ok {
 				return fmt.Errorf("invalid perinatal info record")
 			}
-			sanitized := map[string]any{}
-			for _, key := range []string{"gestationalAgeWeeks", "gestationalAgeDays"} {
-				if v := perinatal[key]; v != nil {
-					sanitized[key] = v
-				}
-			}
-			value["perinatalInfo"] = sanitized
+			value["perinatalInfo"] = pickKeys(perinatal, []string{"gestationalAgeWeeks", "gestationalAgeDays"})
 		}
 		*field.raw, err = json.Marshal(value)
 		if err != nil {
@@ -205,7 +188,7 @@ func normalizePatientHistory(p *Patient) error {
 	return nil
 }
 func ownedPatient(ctx context.Context, tx pgx.Tx, userID string, id int64) (Patient, error) {
-	p, err := scanPatient(tx.QueryRow(ctx, "SELECT "+patientColumns+" FROM patients WHERE id=$1 AND annulled_at IS NULL AND user_id=$2 AND ($3::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$2)=1 OR specialty_context_id=$3)", id, userID, api.SpecialtyContextID(ctx)))
+	p, err := scanPatient(tx.QueryRow(ctx, "SELECT "+patientColumns+" FROM patients WHERE id=$1 AND annulled_at IS NULL AND user_id=$2 AND "+specialtyScopeSQL("$2", "$3", "specialty_context_id"), id, userID, api.SpecialtyContextID(ctx)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, api.Failure(404, "PATIENT_NOT_FOUND", "No se encontró el paciente.")
 	}
@@ -219,7 +202,7 @@ func ownedPatient(ctx context.Context, tx pgx.Tx, userID string, id int64) (Pati
 // Count/check/write then serializes across pools and backend instances.
 func lockPatient(ctx context.Context, tx pgx.Tx, userID string, id int64) error {
 	var owner string
-	err := tx.QueryRow(ctx, "SELECT user_id FROM patients WHERE id=$1 AND annulled_at IS NULL AND user_id=$2 AND ($3::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$2)=1 OR specialty_context_id=$3) FOR UPDATE", id, userID, api.SpecialtyContextID(ctx)).Scan(&owner)
+	err := tx.QueryRow(ctx, "SELECT user_id FROM patients WHERE id=$1 AND annulled_at IS NULL AND user_id=$2 AND "+specialtyScopeSQL("$2", "$3", "specialty_context_id")+" FOR UPDATE", id, userID, api.SpecialtyContextID(ctx)).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return api.Failure(404, "PATIENT_NOT_FOUND", "No se encontró el paciente.")
 	}
@@ -490,13 +473,7 @@ func (s *Service) CreatePatient(ctx context.Context, identity api.Identity, requ
 		if err := db.BindClinicalScope(ctx, tx, identity.UserID, setup.ContextID); err != nil {
 			return err
 		}
-		admin := false
-		for _, role := range identity.Roles {
-			if strings.EqualFold(role, "ROLE_SUPER_ADMIN") {
-				admin = true
-			}
-		}
-		if !admin {
+		if !isSuperAdmin(identity) {
 			plan := billing.Plan(identity.Plan)
 			if plan == "NONE" {
 				return api.Failure(403, "FORBIDDEN", "No se pudo completar la solicitud.")
@@ -571,13 +548,7 @@ func (s *Service) CreatePatient(ctx context.Context, identity api.Identity, requ
 // Refresh before acquiring PostgreSQL quota locks or pool connections.
 func (s *Service) refreshQuotaRules(ctx context.Context, identity api.Identity) error {
 	plan := billing.Plan(identity.Plan)
-	admin := false
-	for _, role := range identity.Roles {
-		if strings.EqualFold(role, "ROLE_SUPER_ADMIN") {
-			admin = true
-		}
-	}
-	if admin || plan == "NONE" || plan == "FREE_TRIAL" {
+	if isSuperAdmin(identity) || plan == "NONE" || plan == "FREE_TRIAL" {
 		return nil
 	}
 	if err := s.rules.EnsureFresh(ctx); err != nil {
@@ -611,7 +582,7 @@ func (s *Service) UpdatePatient(ctx context.Context, userID string, id int64, re
 			return err
 		}
 		if p.Version != *expected {
-			return api.Failure(409, "VERSION_CONFLICT", "El registro cambió. Actualizá los datos antes de guardar.")
+			return versionConflict()
 		}
 		context, err := wizard.Decode(p.Context)
 		if err != nil {
@@ -689,23 +660,21 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		api.WriteJSON(w, 201, p)
 	})
 	s.handle(mux, "GET /api/doctorchart/patients/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil {
-			api.WriteError(w, api.Invalid("La solicitud contiene datos inválidos."))
-			return
-		}
-		p, err := s.GetPatient(r.Context(), api.User(r.Context()).UserID, id)
+		id, err := pathID(r, "id")
 		if err != nil {
 			api.WriteError(w, err)
 			return
 		}
-		accessReference(r.Context(), &id, &id, &p.Version)
-		api.WriteJSON(w, 200, p)
+		p, err := s.GetPatient(r.Context(), api.User(r.Context()).UserID, id)
+		if err == nil {
+			accessReference(r.Context(), &id, &id, &p.Version)
+		}
+		clinicalReply(w, p, err, 200)
 	})
 	s.handle(mux, "PUT /api/doctorchart/patients/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := pathID(r, "id")
 		if err != nil {
-			api.WriteError(w, api.Invalid("La solicitud contiene datos inválidos."))
+			api.WriteError(w, err)
 			return
 		}
 		request, err := api.Decode(w, r)
@@ -714,11 +683,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			return
 		}
 		p, err := s.UpdatePatient(r.Context(), api.User(r.Context()).UserID, id, request)
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		api.WriteJSON(w, 200, p)
+		clinicalReply(w, p, err, 200)
 	})
 }
 

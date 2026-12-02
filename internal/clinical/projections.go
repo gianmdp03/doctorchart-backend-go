@@ -45,19 +45,11 @@ func projectEncounterText(e *Encounter, projected map[string]any) error {
 	}
 	for key, destination := range map[string]**float64{"weightKg": &e.Measurements.Weight, "heightCm": &e.Measurements.Height, "headCircumferenceCm": &e.Measurements.Head} {
 		if value, exists := projected["encounter."+key]; exists {
-			if value == nil {
-				*destination = nil
-				continue
-			}
-			raw, err := json.Marshal(value)
+			v, err := nullableFloat(value)
 			if err != nil {
 				return err
 			}
-			var measurement float64
-			if err := json.Unmarshal(raw, &measurement); err != nil {
-				return err
-			}
-			*destination = &measurement
+			*destination = v
 		}
 	}
 	return nil

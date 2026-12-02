@@ -207,35 +207,43 @@ func (c ScheduleConfig) slots(ctx context.Context, date time.Time, loc *time.Loc
 		return slots, nil
 	}
 	earliest := now.Add(time.Duration(c.MinNoticeMinutes) * time.Minute)
+	type compiledRange struct {
+		ScheduleRange
+		begin, end, minutes int
+		duration            time.Duration
+	}
+	compiled := make([]compiledRange, 0, len(ranges))
+	for _, r := range ranges {
+		minutes := r.SlotMinutes
+		if minutes == 0 {
+			minutes = c.SlotMinutes
+		}
+		if minutes < 5 || minutes > 480 {
+			continue
+		}
+		begin, _ := wallMinute(r.Start, false)
+		end, _ := wallMinute(r.End, true)
+		compiled = append(compiled, compiledRange{ScheduleRange: r, begin: begin, end: end, minutes: minutes, duration: time.Duration(minutes) * time.Minute})
+	}
 	latest := now.Add(time.Duration(c.MaxAdvanceDays) * 24 * time.Hour)
 	err := civilMinutes(ctx, date, loc, func(instant time.Time, minute int) {
 		if instant.Before(earliest) {
 			return
 		}
-		for _, r := range ranges {
-			minutes := r.SlotMinutes
-			if minutes == 0 {
-				minutes = c.SlotMinutes
-			}
-			if minutes < 5 || minutes > 480 {
+		for _, r := range compiled {
+			if instant.Add(r.duration).After(latest) {
 				continue
 			}
-			duration := time.Duration(minutes) * time.Minute
-			if instant.Add(duration).After(latest) {
-				continue
-			}
-			begin, _ := wallMinute(r.Start, false)
-			end, _ := wallMinute(r.End, true)
-			if minute < begin || minute+minutes > end || (minute-begin)%minutes != 0 {
+			if minute < r.begin || minute+r.minutes > r.end || (minute-r.begin)%r.minutes != 0 {
 				continue
 			}
 			// Refuse slots that cross an offset jump, including a backward transition.
 			_, startOffset := instant.In(loc).Zone()
-			_, endOffset := instant.Add(duration - time.Nanosecond).In(loc).Zone()
+			_, endOffset := instant.Add(r.duration - time.Nanosecond).In(loc).Zone()
 			if startOffset != endOffset {
 				continue
 			}
-			slots = append(slots, AvailableSlot{Start: instant.UTC(), End: instant.Add(duration).UTC(), blockID: r.ID, contextID: r.ContextID, SpecialtyContextID: r.ContextID})
+			slots = append(slots, AvailableSlot{Start: instant.UTC(), End: instant.Add(r.duration).UTC(), blockID: r.ID, contextID: r.ContextID, SpecialtyContextID: r.ContextID})
 			break
 		}
 	})

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,16 +53,15 @@ type Encounter struct {
 	Secondary  json.RawMessage `json:"secondaryDiagnoses"`
 	Impression *string         `json:"clinicalImpression"`
 	Orders     json.RawMessage `json:"diagnosticOrders"`
-	owner      string
 	instant    time.Time
 }
 
-const encounterColumns = `e.id,e.version,e.patient_id,p.full_name,e.encounter_date,e.specialty_id,s.id,s.code,s.display_name,s.description,e.consultation_type,e.chief_complaint,e.disease,e.primary_diagnosis_code,e.primary_diagnosis_description,e.vital_signs,e.prescriptions,e.history_of_present_illness,e.treatment_plan,e.follow_up_instructions,e.follow_up_date::text,e.weight_kg,e.height_cm,e.head_circumference_cm,e.form_values,e.formula_results,e.form_definition_snapshot,e.formula_context,e.workspace_version,e.encounter_template_id,e.encounter_template_name,e.physical_examination,e.secondary_diagnoses,e.clinical_impression,e.diagnostic_orders,p.user_id,p.specialty_context_id`
+const encounterColumns = `e.id,e.version,e.patient_id,p.full_name,e.encounter_date,e.specialty_id,s.id,s.code,s.display_name,s.description,e.consultation_type,e.chief_complaint,e.disease,e.primary_diagnosis_code,e.primary_diagnosis_description,e.vital_signs,e.prescriptions,e.history_of_present_illness,e.treatment_plan,e.follow_up_instructions,e.follow_up_date::text,e.weight_kg,e.height_cm,e.head_circumference_cm,e.form_values,e.formula_results,e.form_definition_snapshot,e.formula_context,e.workspace_version,e.encounter_template_id,e.encounter_template_name,e.physical_examination,e.secondary_diagnoses,e.clinical_impression,e.diagnostic_orders,p.specialty_context_id`
 const encounterFrom = ` FROM clinical_encounters e JOIN patients p ON p.id=e.patient_id AND p.annulled_at IS NULL JOIN specialties s ON s.id=e.specialty_id AND e.annulled_at IS NULL `
 
 func scanEncounter(row pgx.Row, extra ...any) (Encounter, error) {
 	var e Encounter
-	dest := []any{&e.ID, &e.Version, &e.PatientID, &e.PatientName, &e.instant, &e.SpecialtyID, &e.Specialty.ID, &e.Specialty.Code, &e.Specialty.Name, &e.Specialty.Description, &e.Type, &e.Complaint, &e.Disease, &e.DiagnosisCode, &e.Diagnosis, &e.VitalSigns, &e.Prescriptions, &e.History, &e.Treatment, &e.FollowUp, &e.FollowUpDate, &e.Measurements.Weight, &e.Measurements.Height, &e.Measurements.Head, &e.Values, &e.Results, &e.Snapshot, &e.Context, &e.WorkspaceVersion, &e.TemplateID, &e.TemplateName, &e.Physical, &e.Secondary, &e.Impression, &e.Orders, &e.owner, &e.ContextID}
+	dest := []any{&e.ID, &e.Version, &e.PatientID, &e.PatientName, &e.instant, &e.SpecialtyID, &e.Specialty.ID, &e.Specialty.Code, &e.Specialty.Name, &e.Specialty.Description, &e.Type, &e.Complaint, &e.Disease, &e.DiagnosisCode, &e.Diagnosis, &e.VitalSigns, &e.Prescriptions, &e.History, &e.Treatment, &e.FollowUp, &e.FollowUpDate, &e.Measurements.Weight, &e.Measurements.Height, &e.Measurements.Head, &e.Values, &e.Results, &e.Snapshot, &e.Context, &e.WorkspaceVersion, &e.TemplateID, &e.TemplateName, &e.Physical, &e.Secondary, &e.Impression, &e.Orders, &e.ContextID}
 	err := row.Scan(append(dest, extra...)...)
 	e.Date = e.instant.UTC().Format(time.RFC3339Nano)
 	if err == nil {
@@ -69,8 +69,41 @@ func scanEncounter(row pgx.Row, extra ...any) (Encounter, error) {
 	}
 	return e, err
 }
+func specialtyScopeSQL(userParam, contextParam, column string) string {
+	return "(" + contextParam + "::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=" + userParam + ")=1 OR " + column + "=" + contextParam + ")"
+}
+
+func isSuperAdmin(id api.Identity) bool {
+	return slices.ContainsFunc(id.Roles, func(role string) bool { return strings.EqualFold(role, "ROLE_SUPER_ADMIN") })
+}
+
+func pickKeys(src map[string]any, keys []string) map[string]any {
+	out := map[string]any{}
+	for _, key := range keys {
+		if v := src[key]; v != nil {
+			out[key] = v
+		}
+	}
+	return out
+}
+
+func nullableFloat(value any) (*float64, error) {
+	if value == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var out float64
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func ownedEncounter(ctx context.Context, tx pgx.Tx, userID string, id int64) (Encounter, error) {
-	e, err := scanEncounter(tx.QueryRow(ctx, "SELECT "+encounterColumns+encounterFrom+"WHERE e.id=$1 AND p.user_id=$2 AND ($3::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$2)=1 OR p.specialty_context_id=$3)", id, userID, api.SpecialtyContextID(ctx)))
+	e, err := scanEncounter(tx.QueryRow(ctx, "SELECT "+encounterColumns+encounterFrom+"WHERE e.id=$1 AND p.user_id=$2 AND "+specialtyScopeSQL("$2", "$3", "p.specialty_context_id"), id, userID, api.SpecialtyContextID(ctx)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, api.Failure(404, "ENCOUNTER_NOT_FOUND", "No se encontró la consulta.")
 	}
@@ -154,19 +187,11 @@ func applyEncounter(e *Encounter, evaluation wizard.Evaluation) error {
 		*dest = text
 	}
 	for key, dest := range map[string]**float64{"weightKg": &e.Measurements.Weight, "heightCm": &e.Measurements.Height, "headCircumferenceCm": &e.Measurements.Head} {
-		if p["encounter."+key] == nil {
-			*dest = nil
-			continue
-		}
-		raw, err := json.Marshal(p["encounter."+key])
+		v, err := nullableFloat(p["encounter."+key])
 		if err != nil {
 			return err
 		}
-		var value float64
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return err
-		}
-		*dest = &value
+		*dest = v
 	}
 	var err error
 	e.Values, err = json.Marshal(evaluation.Values)
@@ -248,13 +273,7 @@ func (s *Service) CreateEncounter(ctx context.Context, identity api.Identity, re
 		if kind != "FIRST_VISIT" && count == 0 {
 			return api.Failure(400, "FIRST_VISIT_REQUIRED", "La primera atención del paciente debe registrarse como Primera Consulta.")
 		}
-		admin := false
-		for _, role := range identity.Roles {
-			if strings.EqualFold(role, "ROLE_SUPER_ADMIN") {
-				admin = true
-			}
-		}
-		if !admin {
+		if !isSuperAdmin(identity) {
 			plan := billing.Plan(identity.Plan)
 			if plan != "NONE" && plan != "FREE_TRIAL" {
 				if !s.rules.Available() {
@@ -300,7 +319,7 @@ func (s *Service) CreateEncounter(ctx context.Context, identity api.Identity, re
 			return err
 		}
 		evaluation.DefaultStandingHeight()
-		e := Encounter{EncounterSummary: EncounterSummary{ContextID: p.ContextID, PatientID: p.ID, PatientName: p.FullName, Date: date.Format(time.RFC3339Nano), SpecialtyID: setup.Specialty.ID, Specialty: setup.Specialty, Type: kind, Prescriptions: json.RawMessage("[]"), WorkspaceVersion: setup.Version}, Secondary: json.RawMessage("[]"), Orders: json.RawMessage("[]"), instant: date, owner: identity.UserID}
+		e := Encounter{EncounterSummary: EncounterSummary{ContextID: p.ContextID, PatientID: p.ID, PatientName: p.FullName, Date: date.Format(time.RFC3339Nano), SpecialtyID: setup.Specialty.ID, Specialty: setup.Specialty, Type: kind, Prescriptions: json.RawMessage("[]"), WorkspaceVersion: setup.Version}, Secondary: json.RawMessage("[]"), Orders: json.RawMessage("[]"), instant: date}
 		if resolved != nil {
 			idCopy := resolved.ID
 			nameCopy := resolved.Name
@@ -373,7 +392,7 @@ func (s *Service) UpdateEncounter(ctx context.Context, userID string, id int64, 
 			return api.Failure(400, "IMMUTABLE_ENCOUNTER_DATE", "La fecha de creación es asignada por el servidor y no se puede modificar.")
 		}
 		if *expected != e.Version {
-			return api.Failure(409, "VERSION_CONFLICT", "El registro cambió. Actualizá los datos antes de guardar.")
+			return versionConflict()
 		}
 		if kind == "FIRST_VISIT" {
 			var duplicate bool
@@ -441,6 +460,28 @@ func pathID(r *http.Request, key string) (int64, error) {
 		return 0, api.Invalid("La solicitud contiene datos inválidos.")
 	}
 	return id, nil
+}
+func pathIDPair(r *http.Request, k1, k2 string) (int64, int64, error) {
+	v1, err := pathID(r, k1)
+	if err != nil {
+		return 0, 0, err
+	}
+	v2, err := pathID(r, k2)
+	if err != nil {
+		return 0, 0, err
+	}
+	return v1, v2, nil
+}
+func (s *Service) handleClinicalRole(mux *http.ServeMux, pattern string, fn func(http.ResponseWriter, *http.Request) error) {
+	s.handle(mux, pattern, func(w http.ResponseWriter, r *http.Request) {
+		if err := prescriptionRole(r); err != nil {
+			api.WriteError(w, err)
+			return
+		}
+		if err := fn(w, r); err != nil {
+			api.WriteError(w, err)
+		}
+	})
 }
 func clinicalReply(w http.ResponseWriter, value any, err error, status int) {
 	if err != nil {

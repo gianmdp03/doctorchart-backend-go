@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"sync"
 	"syscall"
 	"time"
 
@@ -141,19 +142,13 @@ func run() error {
 	}
 	defer exports.Close()
 	exports.Routes(mux)
-	notificationsDone := make(chan struct{})
-	go func() {
-		defer close(notificationsDone)
-		if notices != nil {
-			notices.Run(ctx)
-		}
-	}()
-	defer func() { stop(); <-notificationsDone }()
-	maintenanceDone := make(chan struct{})
-	go func() { defer close(maintenanceDone); clinicalService.Maintain(ctx) }()
-	rulesDone := make(chan struct{})
-	go func() { defer close(rulesDone); rules.RunRefresh(ctx) }()
-	defer func() { stop(); <-maintenanceDone; <-rulesDone }()
+	var wg sync.WaitGroup
+	if notices != nil {
+		wg.Go(func() { notices.Run(ctx) })
+	}
+	wg.Go(func() { clinicalService.Maintain(ctx) })
+	wg.Go(func() { rules.RunRefresh(ctx) })
+	defer func() { stop(); wg.Wait() }()
 	if err := clinicalService.CatalogRoutes(mux); err != nil {
 		return err
 	}

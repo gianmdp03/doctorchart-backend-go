@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,12 +29,7 @@ type identityKey struct{}
 
 func User(ctx context.Context) Identity { id, _ := ctx.Value(identityKey{}).(Identity); return id }
 func (id Identity) HasRole(role string) bool {
-	for _, r := range id.Roles {
-		if r == "ROLE_"+role {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(id.Roles, "ROLE_"+role)
 }
 
 type FieldError struct {
@@ -218,6 +215,26 @@ func Decode(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
 }
 
 var publicUUID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+func IsUUID(value string) bool { return publicUUID.MatchString(value) }
+
+func NewUUID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	raw[6] = raw[6]&15 | 64
+	raw[8] = raw[8]&63 | 128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:]), nil
+}
+
+func MustNewUUID() string {
+	value, err := NewUUID()
+	if err != nil {
+		panic("secure random unavailable")
+	}
+	return value
+}
 
 func PublicAppointments(method, p string) bool {
 	if !strings.HasPrefix(p, "/api/doctorchart/public/appointments/") {

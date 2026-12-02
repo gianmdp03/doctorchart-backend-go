@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"math"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -187,7 +189,7 @@ func limitInteger(value any) (int, error) {
 		return 0, fmt.Errorf("invalid integer limit")
 	}
 	n := exact.Num().Int64()
-	if n < -1 || n > 2147483647 {
+	if n < -1 || n > math.MaxInt32 {
 		return 0, fmt.Errorf("invalid integer limit")
 	}
 	return int(n), nil
@@ -198,10 +200,7 @@ func (r *Rules) All() map[string]map[string]any {
 	defer r.mu.RUnlock()
 	copy := make(map[string]map[string]any, len(r.tiers))
 	for tier, values := range r.tiers {
-		copy[tier] = make(map[string]any, len(values))
-		for k, v := range values {
-			copy[tier][k] = v
-		}
+		copy[tier] = maps.Clone(values)
 	}
 	return copy
 }

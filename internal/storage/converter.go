@@ -96,6 +96,44 @@ func converterInvalidResponse() error {
 	return api.Failure(502, "IMAGE_CONVERTER_INVALID_RESPONSE", "El servicio de imágenes devolvió una respuesta inválida.")
 }
 
+func (s *Store) postConverter(ctx context.Context, filename string, data []byte, fields map[string]string) (*http.Response, error) {
+	if s.converter == nil {
+		return nil, converterUnavailable()
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	// Do not forward the medical filename or any user/Gateway credentials.
+	part, err := writer.CreateFormFile("file", filename)
+	if err != nil {
+		return nil, converterUnavailable()
+	}
+	if _, err = part.Write(data); err != nil {
+		return nil, converterUnavailable()
+	}
+	for k, v := range fields {
+		if err = writer.WriteField(k, v); err != nil {
+			return nil, converterUnavailable()
+		}
+	}
+	if err = writer.Close(); err != nil {
+		return nil, converterUnavailable()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.converter.endpoint, &body)
+	if err != nil {
+		return nil, converterUnavailable()
+	}
+	req.Header.Set("Authorization", "Bearer "+s.converter.key)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := s.converter.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, converterUnavailable()
+	}
+	return response, nil
+}
+
 // convertStudy never resizes or encodes pixels. Unsupported attachments retain their
 // established storage path. Compatible rasters always go through the shared API.
 func (s *Store) convertStudy(ctx context.Context, data []byte, name, contentType string) ([]byte, string, string, error) {
@@ -105,37 +143,9 @@ func (s *Store) convertStudy(ctx context.Context, data []byte, name, contentType
 	if contentType != "image/jpeg" && contentType != "image/png" && contentType != "image/webp" {
 		return data, name, contentType, nil
 	}
-	if s.converter == nil {
-		return nil, "", "", converterUnavailable()
-	}
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	// Do not forward the medical filename or any user/Gateway credentials.
-	part, err := writer.CreateFormFile("file", "original")
+	response, err := s.postConverter(ctx, "original", data, map[string]string{"profile": studyProfile})
 	if err != nil {
-		return nil, "", "", converterUnavailable()
-	}
-	if _, err = part.Write(data); err != nil {
-		return nil, "", "", converterUnavailable()
-	}
-	if err = writer.WriteField("profile", studyProfile); err != nil {
-		return nil, "", "", converterUnavailable()
-	}
-	if err = writer.Close(); err != nil {
-		return nil, "", "", converterUnavailable()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.converter.endpoint, &body)
-	if err != nil {
-		return nil, "", "", converterUnavailable()
-	}
-	req.Header.Set("Authorization", "Bearer "+s.converter.key)
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	response, err := s.converter.client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, "", "", ctx.Err()
-		}
-		return nil, "", "", converterUnavailable()
+		return nil, "", "", err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -229,44 +239,13 @@ func (s *Store) ConvertClinicLogo(ctx context.Context, data []byte) (ConvertedLo
 	if contentType != "image/jpeg" && contentType != "image/png" && contentType != "image/webp" {
 		return result, api.Failure(415, "UNSUPPORTED_LOGO_TYPE", "El logo debe estar en formato JPG, PNG o WebP.")
 	}
-	if s.converter == nil {
-		return result, converterUnavailable()
-	}
-
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile("file", "logo")
-	if err != nil {
-		return result, converterUnavailable()
-	}
-	if _, err = part.Write(data); err != nil {
-		return result, converterUnavailable()
-	}
-	for k, v := range map[string]string{
+	response, err := s.postConverter(ctx, "logo", data, map[string]string{
 		"profile": logoProfile,
 		"width":   "512",
 		"height":  "512",
-	} {
-		if err = writer.WriteField(k, v); err != nil {
-			return result, converterUnavailable()
-		}
-	}
-	if err = writer.Close(); err != nil {
-		return result, converterUnavailable()
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.converter.endpoint, &body)
+	})
 	if err != nil {
-		return result, converterUnavailable()
-	}
-	req.Header.Set("Authorization", "Bearer "+s.converter.key)
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	response, err := s.converter.client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
-		}
-		return result, converterUnavailable()
+		return result, err
 	}
 	defer response.Body.Close()
 

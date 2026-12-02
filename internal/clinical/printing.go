@@ -83,25 +83,43 @@ func (s *Service) printable(ctx context.Context, user string, patientID, id int6
 	return s.printableWithSignature(ctx, user, patientID, id, encounter, "DEFAULT", nil)
 }
 
+func writeInlinePDF(w http.ResponseWriter, filename string, data []byte) {
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `inline; filename="`+filename+`"`)
+	w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
+	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+	w.WriteHeader(200)
+	_, _ = w.Write(data)
+}
+
+func (s *Service) resolvePrintAssets(ctx context.Context, tx pgx.Tx, userID, fallbackLicense, sigMode string, sigID *int64) (string, *workspace.LogoAsset, *workspace.SignatureAsset, error) {
+	if s.workspaces == nil {
+		return strings.TrimSpace(fallbackLicense), nil, nil, nil
+	}
+	sig, err := s.workspaces.ResolveSignature(ctx, tx, userID, sigMode, sigID)
+	if err != nil {
+		return fallbackLicense, nil, nil, err
+	}
+	license, logo, err := s.workspaces.ResolvePrintConfig(ctx, tx, userID, fallbackLicense)
+	if err != nil {
+		return fallbackLicense, nil, nil, err
+	}
+	return license, logo, sig, nil
+}
+
 func (s *Service) printableWithSignature(ctx context.Context, user string, patientID, id int64, encounter bool, sigMode string, sigID *int64) (printDocument, error) {
 	var doc printDocument
 	err := s.transaction(ctx, true, func(tx pgx.Tx) error {
 		if err := s.readPrintable(ctx, tx, user, patientID, id, encounter, &doc); err != nil {
 			return err
 		}
-		if s.workspaces != nil {
-			sig, err := s.workspaces.ResolveSignature(ctx, tx, user, sigMode, sigID)
-			if err != nil {
-				return err
-			}
-			doc.signature = sig
-			resolvedLicense, logo, err := s.workspaces.ResolvePrintConfig(ctx, tx, user, doc.Author.license)
-			if err != nil {
-				return err
-			}
-			doc.Author.license = resolvedLicense
-			doc.logo = logo
+		license, logo, sig, err := s.resolvePrintAssets(ctx, tx, user, doc.Author.license, sigMode, sigID)
+		if err != nil {
+			return err
 		}
+		doc.Author.license = license
+		doc.logo = logo
+		doc.signature = sig
 		return nil
 	})
 	return doc, err
@@ -294,14 +312,7 @@ func (s *Service) PrintRoutes(mux *http.ServeMux) {
 			if encounter {
 				filename = fmt.Sprintf("orden-consulta-%d.pdf", id)
 			}
-			w.Header().Set("Content-Type", "application/pdf")
-			w.Header().Set("Content-Disposition", "inline; filename=\""+filename+"\"")
-			w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
-			w.Header().Set("Content-Length", fmt.Sprint(len(result)))
-			w.WriteHeader(200)
-			if _, err := w.Write(result); err != nil {
-				return
-			}
+			writeInlinePDF(w, filename, result)
 		}
 	}
 	s.handle(mux, "GET /api/doctorchart/patients/{patientId}/prescriptions/{recordId}/print", handler(false, false))
@@ -335,11 +346,6 @@ func (s *Service) PrintRoutes(mux *http.ServeMux) {
 			return
 		}
 		accessReference(r.Context(), &encounterID, &patientID, nil)
-		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", `inline; filename="`+filename+`"`)
-		w.Header().Set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate")
-		w.Header().Set("Content-Length", fmt.Sprint(len(pdfBytes)))
-		w.WriteHeader(200)
-		_, _ = w.Write(pdfBytes)
+		writeInlinePDF(w, filename, pdfBytes)
 	})
 }

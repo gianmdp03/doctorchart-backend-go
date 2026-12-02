@@ -295,3 +295,15 @@ func TestClinicalPDFWithHandwrittenSignatureAndStamp(t *testing.T) {
 		t.Fatalf("expected 422 PDF_UNSUPPORTED_CHARACTER, got %v", err)
 	}
 }
+
+func TestResolvePrintAssetsTrimsFallbackLicenseWithoutWorkspaces(t *testing.T) {
+	license, logo, sig, err := (&Service{}).resolvePrintAssets(t.Context(), nil, "doc-1", "  MN 12345  ", "DEFAULT", nil)
+	if err != nil || logo != nil || sig != nil || license != "MN 12345" {
+		t.Fatalf("expected trimmed license MN 12345 with nil assets, got license=%q logo=%v sig=%v err=%v", license, logo, sig, err)
+	}
+
+	blank, logo, sig, err := (&Service{}).resolvePrintAssets(t.Context(), nil, "doc-1", " \t  ", "DEFAULT", nil)
+	if err != nil || logo != nil || sig != nil || blank != "" {
+		t.Fatalf("expected empty trimmed license with nil assets, got license=%q logo=%v sig=%v err=%v", blank, logo, sig, err)
+	}
+}

@@ -3,7 +3,6 @@ package clinical
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -123,7 +122,9 @@ func (s *Service) ClinicalSummary(ctx context.Context, user string, id int64) (C
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if err := s.workspaces.Feature(ctx, tx, user, "PRESCRIPTIONS"); err == nil {
+		if ok, err := s.optionalFeature(ctx, tx, user, "PRESCRIPTIONS"); err != nil {
+			return err
+		} else if ok {
 			rows, err := tx.Query(ctx, `SELECT r.id,r.created_at,m.medication_name,m.dosage,m.frequency FROM patient_prescription_records r JOIN prescription_medications m ON m.record_id=r.id WHERE r.patient_id=$1 AND r.author_user_id=$2 AND r.annulled_at IS NULL ORDER BY r.created_at DESC,r.id DESC,m.item_position LIMIT 8`, id, user)
 			if err != nil {
 				return err
@@ -142,19 +143,12 @@ func (s *Service) ClinicalSummary(ctx context.Context, user string, id int64) (C
 			if err := rows.Err(); err != nil {
 				return err
 			}
-		} else {
-			var failure *api.Error
-			if !errors.As(err, &failure) || failure.Code != "FEATURE_UNAVAILABLE" {
-				return err
-			}
 		}
 		// Summary obeys the same specialty availability as the vaccination module.
-		if err := s.workspaces.Feature(ctx, tx, user, "PATIENT_VACCINATION"); err != nil {
-			var failure *api.Error
-			if errors.As(err, &failure) && failure.Code == "FEATURE_UNAVAILABLE" {
-				return nil
-			}
+		if ok, err := s.optionalFeature(ctx, tx, user, "PATIENT_VACCINATION"); err != nil {
 			return err
+		} else if !ok {
+			return nil
 		}
 		cal, err := loadCalendar(ctx, tx)
 		if err != nil {

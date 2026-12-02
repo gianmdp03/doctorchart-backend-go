@@ -89,19 +89,26 @@ func calculationNumber(value any) (float64, bool) {
 	n, err := number.Float64()
 	return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
 }
+
+var calculatorInputKeys = map[string][]string{
+	"imc": {"weightKg", "heightCm"}, "bsa_mosteller": {"weightKg", "heightCm"},
+	"tfge": {"creatinineMgDl", "ageYears", "gender"}, "cockcroft": {"weightKg", "ageYears", "creatinineMgDl", "gender"},
+	"calcio_corregido": {"serumCalciumMgDl", "serumAlbuminGDl"}, "holliday_segar": {"weightKg"},
+	"pediatric_dosage": {"weightKg", "targetDoseMgKg", "doseUnit", "drugConcentrationMg", "drugConcentrationMl", "dosesPerDay"},
+	"chads_vasc":       {"ageYears", "isFemale", "congestiveHeartFailure", "hypertension", "diabetes", "strokeOrTia", "vascularDisease"},
+}
+
 func (s *Service) calculate(code string, inputs map[string]any, now time.Time) (calculationResult, error) {
+	return s.calculateInZone(code, inputs, now, s.zone)
+}
+
+func (s *Service) calculateInZone(code string, inputs map[string]any, now time.Time, zone *time.Location) (calculationResult, error) {
 	code = strings.ToLower(api.JavaTrim(code))
 	meta, exists := s.calculators[code]
 	if !exists {
 		return calculationResult{}, api.Failure(404, "CALCULATOR_NOT_FOUND", "No se encontró la calculadora.")
 	}
-	keys := map[string][]string{
-		"imc": {"weightKg", "heightCm"}, "bsa_mosteller": {"weightKg", "heightCm"},
-		"tfge": {"creatinineMgDl", "ageYears", "gender"}, "cockcroft": {"weightKg", "ageYears", "creatinineMgDl", "gender"},
-		"calcio_corregido": {"serumCalciumMgDl", "serumAlbuminGDl"}, "holliday_segar": {"weightKg"},
-		"pediatric_dosage": {"weightKg", "targetDoseMgKg", "doseUnit", "drugConcentrationMg", "drugConcentrationMl", "dosesPerDay"},
-		"chads_vasc":       {"ageYears", "isFemale", "congestiveHeartFailure", "hypertension", "diabetes", "strokeOrTia", "vascularDisease"},
-	}[code]
+	keys := calculatorInputKeys[code]
 	if len(inputs) != len(keys) {
 		return calculationResult{}, invalidCalculation()
 	}
@@ -176,9 +183,9 @@ func (s *Service) calculate(code string, inputs map[string]any, now time.Time) (
 		return o
 	}
 	n := func(key string) float64 { return numbers[key] }
-	date := now.In(s.zone).Format("02/01/2006 15:04")
+	date := now.In(zone).Format("02/01/2006 15:04")
 	if code == "bsa_mosteller" || code == "holliday_segar" || code == "pediatric_dosage" {
-		date = now.In(s.zone).Format("02/01/2006 15:04:05")
+		date = now.In(zone).Format("02/01/2006 15:04:05")
 	}
 	result := calculationResult{Code: code, Name: meta.Name, At: api.FormatInstant(now), Outputs: []secondaryOutput{}, Notes: []string{}}
 	rangeIndex := 0

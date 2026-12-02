@@ -17,17 +17,17 @@ type PublicContext struct {
 
 const publicOfferExists = `(c.modality='IN_PERSON' OR cctx.teleconsultation_enabled) AND EXISTS(SELECT 1 FROM schedule_blocks b LEFT JOIN schedule_exceptions ex ON ex.id=b.exception_id WHERE b.specialty_context_id=cctx.id AND b.clinic_id=c.id AND (b.weekday IS NOT NULL OR ex.through_date>=CURRENT_DATE))`
 
-func publicContextClinic(d PublicDoctor, context, clinic string) bool {
+func publicContextClinic(d PublicDoctor, context, clinic string) (PublicClinic, bool) {
 	for _, s := range d.Specialties {
 		if s.ID == context {
 			for _, c := range s.Clinics {
 				if c.ID == clinic {
-					return true
+					return c, true
 				}
 			}
 		}
 	}
-	return false
+	return PublicClinic{}, false
 }
 func choosePublicContext(d PublicDoctor, id string) (string, error) {
 	if id == "" {

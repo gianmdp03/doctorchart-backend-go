@@ -154,17 +154,11 @@ func (s *Service) PatientGrowth(ctx context.Context, user string, id int64, opti
 			result.Observations = append(result.Observations, growth.Observation{Source: source, EncounterID: encounterID, Date: date, AgeDays: ageDays, AgeFormatted: pediatricAge(birth, day), Weight: m.Weight, Height: m.Height, Head: m.Head, Mode: mode})
 			return nil
 		}
-		if len(p.Personal) > 0 && string(p.Personal) != "null" {
-			var personal struct {
-				Birth *Measurements `json:"birthMeasurements"`
-			}
-			if err := json.Unmarshal(p.Personal, &personal); err != nil {
+		if birth, err := readBirthMeasurements(p.Personal); err != nil {
+			return err
+		} else if birth != nil && (birth.Weight != nil || birth.Height != nil || birth.Head != nil) {
+			if err := appendObservation("BIRTH", nil, p.BirthDate, *birth, ""); err != nil {
 				return err
-			}
-			if personal.Birth != nil && (personal.Birth.Weight != nil || personal.Birth.Height != nil || personal.Birth.Head != nil) {
-				if err := appendObservation("BIRTH", nil, p.BirthDate, *personal.Birth, ""); err != nil {
-					return err
-				}
 			}
 		}
 		rows, err := tx.Query(ctx, `SELECT id,encounter_date,weight_kg,height_cm,head_circumference_cm,form_values FROM clinical_encounters WHERE patient_id=$1 AND annulled_at IS NULL AND encounter_date<=$2 AND (encounter_date AT TIME ZONE $4)::date >= $3::date AND (weight_kg IS NOT NULL OR height_cm IS NOT NULL OR head_circumference_cm IS NOT NULL) ORDER BY encounter_date ASC,id ASC`, id, now.UTC(), p.BirthDate, s.viewZone(ctx).String())
@@ -287,11 +281,7 @@ func (s *Service) GrowthRoutes(mux *http.ServeMux) {
 
 func javaPlusMonths(date time.Time, months int) time.Time {
 	first := time.Date(date.Year(), date.Month()+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
-	day := date.Day()
-	last := first.AddDate(0, 1, -1).Day()
-	if day > last {
-		day = last
-	}
+	day := min(date.Day(), first.AddDate(0, 1, -1).Day())
 	return first.AddDate(0, 0, day-1)
 }
 func pediatricAge(birth, day time.Time) string {

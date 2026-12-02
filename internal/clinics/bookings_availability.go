@@ -8,39 +8,6 @@ import (
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 )
 
-// scheduleSlotEnd is the shared M3 slot calculator, not a second booking clock.
-// Existing reservations ignore a newly increased notice/horizon but must retain
-// their exact civil slot, duration and exception compatibility.
-func scheduleSlotEnd(ctx context.Context, q scheduleReader, clinic Clinic, start, now time.Time, existing bool) (time.Time, error) {
-	agenda, err := readAgenda(ctx, q, clinic.ID)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if !agenda.Configured {
-		return time.Time{}, slotUnavailable()
-	}
-	loc, err := time.LoadLocation(clinic.Timezone)
-	if err != nil {
-		return time.Time{}, err
-	}
-	local := start.In(loc)
-	date := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
-	config := agenda.ScheduleConfig
-	if existing {
-		config.MinNoticeMinutes = 0
-		now = start.Add(-time.Minute)
-	}
-	slots, err := config.slots(ctx, date, loc, now)
-	if err != nil {
-		return time.Time{}, err
-	}
-	for _, slot := range slots {
-		if slot.Start.Equal(start) {
-			return slot.End, nil
-		}
-	}
-	return time.Time{}, slotUnavailable()
-}
 func validateBookedSchedules(ctx context.Context, q scheduleReader, workspace int64, now time.Time) error {
 	rows, err := q.Query(ctx, "SELECT "+bookingColumns+" FROM bookings b WHERE workspace_id=$1 AND end_at>$2 AND status IN ('CONFIRMED','CHECKED_IN') ORDER BY start_at,id", workspace, now)
 	if err != nil {
@@ -60,20 +27,36 @@ func validateBookedSchedules(ctx context.Context, q scheduleReader, workspace in
 	if err != nil {
 		return err
 	}
+	clinicsByID := map[string]Clinic{}
+	agendasByID := map[string]clinicSchedule{}
 	for _, b := range items {
-		clinic, err := scan(q.QueryRow(ctx, "SELECT "+columns+" FROM clinics WHERE id=$1 AND workspace_id=$2", b.ClinicID, workspace))
+		clinic, ok := clinicsByID[b.ClinicID]
+		if !ok {
+			clinic, err = scan(q.QueryRow(ctx, "SELECT "+columns+" FROM clinics WHERE id=$1 AND workspace_id=$2", b.ClinicID, workspace))
+			if err != nil {
+				return err
+			}
+			clinicsByID[b.ClinicID] = clinic
+		}
+		agenda, ok := agendasByID[b.ClinicID]
+		if !ok {
+			agenda, err = readAgenda(ctx, q, clinic.ID)
+			if err != nil {
+				return err
+			}
+			agendasByID[b.ClinicID] = agenda
+		}
+		if !agenda.Configured {
+			return api.Failure(409, "BOOKING_SCHEDULE_CONFLICT", "El cambio dejaría una reserva confirmada fuera de su horario. Reprogramala o cancelala primero.")
+		}
+		slot, ok, err := slotAt(ctx, agenda.ScheduleConfig, clinic, b.Start)
 		if err != nil {
 			return err
 		}
-		end, err := scheduleSlotEnd(ctx, q, clinic, b.Start, now, true)
-		if err != nil {
-			// Validation failures are conflicts, infrastructure failures retain their type.
-			if _, ok := err.(*api.Error); !ok {
-				return err
-			}
+		if !ok {
 			return api.Failure(409, "BOOKING_SCHEDULE_CONFLICT", "El cambio dejaría una reserva confirmada fuera de su horario. Reprogramala o cancelala primero.")
 		}
-		if !end.Equal(b.End) {
+		if !slot.End.Equal(b.End) {
 			return api.Failure(409, "BOOKING_SCHEDULE_CONFLICT", "La duración nueva no coincide con una reserva existente. Reprogramala o cancelala primero.")
 		}
 	}

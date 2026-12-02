@@ -3,6 +3,7 @@ package clinical
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"net/http"
 	"strconv"
@@ -102,9 +103,7 @@ func applyPerinatalRequest(personal map[string]any, request map[string]any) erro
 
 	birth := map[string]any{}
 	if existing, ok := personal["birthMeasurements"].(map[string]any); ok {
-		for k, v := range existing {
-			birth[k] = v
-		}
+		birth = maps.Clone(existing)
 	}
 	birthChanged := false
 	for _, spec := range []struct {
@@ -188,9 +187,7 @@ func applyProjectedPerinatal(personal, projections map[string]any) {
 
 	birth := map[string]any{}
 	if existing, ok := personal["birthMeasurements"].(map[string]any); ok {
-		for k, v := range existing {
-			birth[k] = v
-		}
+		birth = maps.Clone(existing)
 	}
 	birthTouched := false
 	for _, key := range []string{"weightKg", "heightCm", "headCircumferenceCm"} {
@@ -214,6 +211,81 @@ func applyProjectedPerinatal(personal, projections map[string]any) {
 	}
 }
 
+func applyPerinatalToFormValues(values map[string]any, keys map[string]bool, peri *PerinatalInfo, birthMap map[string]any, overwrite bool) bool {
+	changed := false
+	set := func(key string, val any) {
+		if val != nil {
+			if overwrite || values[key] == nil {
+				values[key] = val
+				changed = true
+			}
+		} else if overwrite {
+			values[key] = nil
+			changed = true
+		}
+	}
+	if keys["gestationalAgeWeeks"] && (overwrite || peri != nil) {
+		var w, d any
+		if peri != nil {
+			w, d = peri.GestationalAgeWeeks, peri.GestationalAgeDays
+		}
+		wasWeeksNil := values["gestationalAgeWeeks"] == nil
+		set("gestationalAgeWeeks", w)
+		if keys["gestationalAgeDays"] && (overwrite || (wasWeeksNil && values["gestationalAgeDays"] == nil)) {
+			set("gestationalAgeDays", d)
+		}
+	} else if overwrite && keys["gestationalAgeDays"] {
+		var d any
+		if peri != nil {
+			d = peri.GestationalAgeDays
+		}
+		set("gestationalAgeDays", d)
+	}
+	var weightGrams, weightKg any
+	if w, ok := perinatalFloat(birthMap["weightKg"]); ok && w > 0 {
+		weightGrams = math.Round(w*100000) / 100.0
+		weightKg = w
+	}
+	if overwrite {
+		if keys["birthWeightGrams"] {
+			set("birthWeightGrams", weightGrams)
+		} else if keys["birthWeightKg"] {
+			set("birthWeightKg", weightKg)
+		}
+		for _, pair := range [][2]string{{"birthLengthCm", "heightCm"}, {"birthHeightCm", "heightCm"}, {"birthHeadCircumferenceCm", "headCircumferenceCm"}} {
+			if !keys[pair[0]] {
+				continue
+			}
+			var val any
+			if v, ok := perinatalFloat(birthMap[pair[1]]); ok && v > 0 {
+				val = v
+			}
+			set(pair[0], val)
+		}
+		return changed
+	}
+	if weightGrams != nil {
+		if keys["birthWeightGrams"] && values["birthWeightGrams"] == nil {
+			set("birthWeightGrams", weightGrams)
+		} else if keys["birthWeightKg"] && values["birthWeightKg"] == nil {
+			set("birthWeightKg", weightKg)
+		}
+	}
+	if h, ok := perinatalFloat(birthMap["heightCm"]); ok && h > 0 {
+		if keys["birthLengthCm"] && values["birthLengthCm"] == nil {
+			set("birthLengthCm", h)
+		} else if keys["birthHeightCm"] && values["birthHeightCm"] == nil {
+			set("birthHeightCm", h)
+		}
+	}
+	if hc, ok := perinatalFloat(birthMap["headCircumferenceCm"]); ok && hc > 0 {
+		if keys["birthHeadCircumferenceCm"] && values["birthHeadCircumferenceCm"] == nil {
+			set("birthHeadCircumferenceCm", hc)
+		}
+	}
+	return changed
+}
+
 func mirrorPerinatalIntoFormValues(p *Patient, personal map[string]any) error {
 	if len(p.Snapshot) == 0 || string(p.Snapshot) == "null" {
 		return nil
@@ -229,7 +301,6 @@ func mirrorPerinatalIntoFormValues(p *Patient, personal map[string]any) error {
 	if values == nil {
 		values = map[string]any{}
 	}
-	keys := snapshotFieldKeys(snapshot)
 	rawPersonal, err := json.Marshal(personal)
 	if err != nil {
 		return err
@@ -238,43 +309,8 @@ func mirrorPerinatalIntoFormValues(p *Patient, personal map[string]any) error {
 	if err != nil {
 		return err
 	}
-	if keys["gestationalAgeWeeks"] {
-		if peri != nil {
-			values["gestationalAgeWeeks"] = peri.GestationalAgeWeeks
-		} else {
-			values["gestationalAgeWeeks"] = nil
-		}
-	}
-	if keys["gestationalAgeDays"] {
-		if peri != nil {
-			values["gestationalAgeDays"] = peri.GestationalAgeDays
-		} else {
-			values["gestationalAgeDays"] = nil
-		}
-	}
 	birthMap, _ := personal["birthMeasurements"].(map[string]any)
-	if keys["birthWeightGrams"] {
-		if w, ok := perinatalFloat(birthMap["weightKg"]); ok && w > 0 {
-			values["birthWeightGrams"] = math.Round(w*100000) / 100.0
-		} else {
-			values["birthWeightGrams"] = nil
-		}
-	} else if keys["birthWeightKg"] {
-		if w, ok := perinatalFloat(birthMap["weightKg"]); ok && w > 0 {
-			values["birthWeightKg"] = w
-		} else {
-			values["birthWeightKg"] = nil
-		}
-	}
-	for _, pair := range [][2]string{{"birthLengthCm", "heightCm"}, {"birthHeightCm", "heightCm"}, {"birthHeadCircumferenceCm", "headCircumferenceCm"}} {
-		if keys[pair[0]] {
-			if val, ok := perinatalFloat(birthMap[pair[1]]); ok && val > 0 {
-				values[pair[0]] = val
-			} else {
-				values[pair[0]] = nil
-			}
-		}
-	}
+	applyPerinatalToFormValues(values, snapshotFieldKeys(snapshot), peri, birthMap, true)
 	encoded, err := json.Marshal(values)
 	if err != nil {
 		return err
@@ -310,44 +346,8 @@ func syncPatientPerinatal(p *Patient) error {
 	if err != nil {
 		return err
 	}
-
-	valuesChanged := false
-	if peri != nil {
-		if keys["gestationalAgeWeeks"] && values["gestationalAgeWeeks"] == nil {
-			values["gestationalAgeWeeks"] = peri.GestationalAgeWeeks
-			valuesChanged = true
-			if keys["gestationalAgeDays"] && values["gestationalAgeDays"] == nil {
-				values["gestationalAgeDays"] = peri.GestationalAgeDays
-			}
-		}
-	}
-	if birthMap, ok := personal["birthMeasurements"].(map[string]any); ok {
-		if w, ok := perinatalFloat(birthMap["weightKg"]); ok && w > 0 {
-			if keys["birthWeightGrams"] && values["birthWeightGrams"] == nil {
-				values["birthWeightGrams"] = math.Round(w*100000) / 100.0
-				valuesChanged = true
-			} else if keys["birthWeightKg"] && values["birthWeightKg"] == nil {
-				values["birthWeightKg"] = w
-				valuesChanged = true
-			}
-		}
-		if h, ok := perinatalFloat(birthMap["heightCm"]); ok && h > 0 {
-			if keys["birthLengthCm"] && values["birthLengthCm"] == nil {
-				values["birthLengthCm"] = h
-				valuesChanged = true
-			} else if keys["birthHeightCm"] && values["birthHeightCm"] == nil {
-				values["birthHeightCm"] = h
-				valuesChanged = true
-			}
-		}
-		if hc, ok := perinatalFloat(birthMap["headCircumferenceCm"]); ok && hc > 0 {
-			if keys["birthHeadCircumferenceCm"] && values["birthHeadCircumferenceCm"] == nil {
-				values["birthHeadCircumferenceCm"] = hc
-				valuesChanged = true
-			}
-		}
-	}
-	if valuesChanged {
+	birthMap, _ := personal["birthMeasurements"].(map[string]any)
+	if applyPerinatalToFormValues(values, keys, peri, birthMap, false) {
 		p.Values, err = json.Marshal(values)
 		if err != nil {
 			return err
@@ -371,9 +371,7 @@ func syncPatientPerinatal(p *Patient) error {
 	}
 	birth := map[string]any{}
 	if existing, ok := personal["birthMeasurements"].(map[string]any); ok {
-		for k, v := range existing {
-			birth[k] = v
-		}
+		birth = maps.Clone(existing)
 	}
 	birthAdded := false
 	for _, key := range []string{"weightKg", "heightCm", "headCircumferenceCm"} {

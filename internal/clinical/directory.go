@@ -2,10 +2,7 @@ package clinical
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -16,6 +13,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 	"github.com/syntah/doctorchart-backend-go/internal/telephone"
+)
+
+var accentStripper = strings.NewReplacer(
+	"á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u",
+	"à", "a", "è", "e", "ì", "i", "ò", "o", "ù", "u",
+	"ä", "a", "ë", "e", "ï", "i", "ö", "o", "ü", "u",
+	"â", "a", "ê", "e", "î", "i", "ô", "o", "û", "u",
 )
 
 type PatientList struct {
@@ -50,9 +54,6 @@ func pageFor(query url.Values, fields map[string]string, prefix, defaultColumn, 
 	}
 	if n, err := strconv.ParseInt(query.Get("size"), 10, 32); err == nil && n > 0 {
 		page.size = n
-	}
-	if page.size > 2000 {
-		page.size = 2000
 	}
 	if page.size > 100 || page.number*page.size > math.MaxInt32 {
 		return page, listError("La página debe tener entre 1 y 100 registros.")
@@ -114,10 +115,7 @@ func directoryAge(birth, today time.Time, months *int) string {
 		return "—"
 	}
 	if *months == 0 {
-		days := int(today.Sub(birth).Hours() / 24)
-		if days < 1 {
-			days = 1
-		}
+		days := max(int(today.Sub(birth).Hours()/24), 1)
 		return fmt.Sprintf("%d días", days)
 	}
 	if *months == 1 {
@@ -165,15 +163,9 @@ func (s *Service) ListPatients(ctx context.Context, userID string, query url.Val
 	}
 	diseasePattern := ""
 	if disease != "" {
-		normalizedDisease := strings.NewReplacer(
-			"á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u",
-			"à", "a", "è", "e", "ì", "i", "ò", "o", "ù", "u",
-			"ä", "a", "ë", "e", "ï", "i", "ö", "o", "ü", "u",
-			"â", "a", "ê", "e", "î", "i", "ô", "o", "û", "u",
-		).Replace(strings.ToLower(disease))
-		diseasePattern = "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(normalizedDisease) + "%"
+		diseasePattern = escapeLikePattern(accentStripper.Replace(strings.ToLower(disease)))
 	}
-	pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(search)) + "%"
+	pattern := escapeLikePattern(search)
 	canonicalPhone, _ := telephone.Normalize(search)
 	filter := query.Get("filter")
 	if filter == "" {
@@ -202,89 +194,73 @@ func (s *Service) ListPatients(ctx context.Context, userID string, query url.Val
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.beginClinicalTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err := rollbackClinicalTx(ctx, tx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Warn("directory rollback failed")
+	var total int64
+	var content []PatientList
+	err = s.readSnapshot(ctx, func(tx pgx.Tx) error {
+		// Read the authoritative specialty in the same snapshot as the directory.
+		// A growth-chart module does not make another specialty pediatric.
+		var pediatrics bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM doctor_workspaces w JOIN doctor_specialty_contexts c ON c.workspace_id=w.id JOIN specialties s ON s.id=c.specialty_id WHERE w.user_id=$1 AND `+specialtyScopeSQL("$1", "$2", "c.id")+` AND lower(s.code)='pediatrics')`, userID, api.SpecialtyContextID(ctx)).Scan(&pediatrics); err != nil {
+			return err
 		}
-	}()
-	// Read the authoritative specialty in the same snapshot as the directory.
-	// A growth-chart module does not make another specialty pediatric.
-	var pediatrics bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM doctor_workspaces w JOIN doctor_specialty_contexts c ON c.workspace_id=w.id JOIN specialties s ON s.id=c.specialty_id WHERE w.user_id=$1 AND ($2::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$1)=1 OR c.id=$2) AND lower(s.code)='pediatrics')`, userID, api.SpecialtyContextID(ctx)).Scan(&pediatrics); err != nil {
-		return nil, err
-	}
-	var bounds pediatricAgeRange
-	if pediatrics {
-		if pediatric, ok := pediatricRange(filter, today); ok {
-			bounds, category = pediatric, "true"
+		var bounds pediatricAgeRange
+		if pediatrics {
+			if pediatric, ok := pediatricRange(filter, today); ok {
+				bounds, category = pediatric, "true"
+			}
+		} else if filter == "NEONATAL" || filter == "EARLY_CHILDHOOD" || filter == "CHILD" || filter == "ADOLESCENT" {
+			return api.Invalid("Este filtro está disponible solamente en Pediatría.")
 		}
-	} else if filter == "NEONATAL" || filter == "EARLY_CHILDHOOD" || filter == "CHILD" || filter == "ADOLESCENT" {
-		return nil, api.Invalid("Este filtro está disponible solamente en Pediatría.")
-	}
-	var calendar json.RawMessage
-	err = tx.QueryRow(ctx, "SELECT definition FROM vaccination_calendars WHERE id=$1", "argentina-2026-v1").Scan(&calendar)
-	if err == pgx.ErrNoRows {
-		return nil, api.Failure(503, "VACCINATION_CALENDAR_UNAVAILABLE", "No se pudo cargar el calendario de vacunación.")
-	}
-	if err != nil {
-		return nil, err
-	}
-	pending := `EXISTS(SELECT 1 FROM vaccination_calendars c CROSS JOIN LATERAL jsonb_array_elements(c.definition->'vacunas') v CROSS JOIN LATERAL jsonb_array_elements(v->'aplicaciones') a WHERE c.id='argentina-2026-v1' AND a->'ageRule'<>'null'::jsonb AND p.birth_date<=($3::date-make_interval(months=>(a->'ageRule'->>'toMonths')::int+(a->'ageRule'->>'graceMonths')::int+1))::date AND NOT EXISTS(SELECT 1 FROM patient_vaccinations applied WHERE applied.patient_id=p.id AND applied.annulled_at IS NULL AND applied.dose_id=a->>'id'))`
-	if category == "pending" {
-		category = pending
-	}
-	latestJoin := ` LEFT JOIN LATERAL (SELECT e.disease FROM clinical_encounters e WHERE e.patient_id=p.id AND e.annulled_at IS NULL ORDER BY e.encounter_date DESC,e.id DESC LIMIT 1) latest_enc ON true`
-	// Patient intake supplements the existing latest-consultation filter.
-	diseaseFilter := `$8='' OR translate(lower(coalesce(latest_enc.disease, '')), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!'
+		if _, err := loadCalendarRaw(ctx, tx); err != nil {
+			return err
+		}
+		pending := `EXISTS(SELECT 1 FROM vaccination_calendars c CROSS JOIN LATERAL jsonb_array_elements(c.definition->'vacunas') v CROSS JOIN LATERAL jsonb_array_elements(v->'aplicaciones') a WHERE c.id='argentina-2026-v1' AND a->'ageRule'<>'null'::jsonb AND p.birth_date<=($3::date-make_interval(months=>(a->'ageRule'->>'toMonths')::int+(a->'ageRule'->>'graceMonths')::int+1))::date AND NOT EXISTS(SELECT 1 FROM patient_vaccinations applied WHERE applied.patient_id=p.id AND applied.annulled_at IS NULL AND applied.dose_id=a->>'id'))`
+		if category == "pending" {
+			category = pending
+		}
+		latestJoin := ` LEFT JOIN LATERAL (SELECT e.disease FROM clinical_encounters e WHERE e.patient_id=p.id AND e.annulled_at IS NULL ORDER BY e.encounter_date DESC,e.id DESC LIMIT 1) latest_enc ON true`
+		// Patient intake supplements the existing latest-consultation filter.
+		diseaseFilter := `$8='' OR translate(lower(coalesce(latest_enc.disease, '')), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!'
 		OR (p.form_values->>'sys_conditionStatus'='PRESENT' AND translate(lower(p.form_values->>'sys_conditions'), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!')
 		OR (p.form_values->>'sys_allergyStatus'='PRESENT' AND translate(lower(p.form_values->>'sys_allergies'), 'áéíóúàèìòùäëïöüâêîôû', 'aeiouaeiouaeiouaeiou') LIKE $8 ESCAPE '!')`
-	where := `$3::date IS NOT NULL AND p.user_id=$1 AND p.annulled_at IS NULL AND ($6::bigint=0 AND (SELECT count(*) FROM doctor_specialty_contexts scope_c JOIN doctor_workspaces scope_w ON scope_w.id=scope_c.workspace_id WHERE scope_w.user_id=$1)=1 OR p.specialty_context_id=$6) AND (lower(p.full_name) LIKE $2 ESCAPE '!' OR lower(p.national_id) LIKE $2 ESCAPE '!' OR lower(p.phone) LIKE $2 ESCAPE '!' OR p.phone=NULLIF($7, '')) AND (` + category + `) AND ($4::date IS NULL OR p.birth_date>$4::date) AND ($5::date IS NULL OR p.birth_date<=$5::date) AND (` + diseaseFilter + `)`
-	var total int64
-	err = tx.QueryRow(ctx, "SELECT count(*) FROM patients p"+latestJoin+" WHERE "+where, userID, pattern, todayText, bounds.after, bounds.through, api.SpecialtyContextID(ctx), canonicalPhone, diseasePattern).Scan(&total)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.Query(ctx, `SELECT p.specialty_context_id,p.id,p.full_name,p.birth_date::text,p.national_id,p.phone,p.gender,(SELECT count(*) FROM clinical_encounters e WHERE e.patient_id=p.id AND e.annulled_at IS NULL),(SELECT max(e.encounter_date) FROM clinical_encounters e WHERE e.patient_id=p.id AND e.annulled_at IS NULL),latest_enc.disease,`+pending+` FROM patients p`+latestJoin+` WHERE `+where+` ORDER BY `+page.order+` LIMIT $9 OFFSET $10`, userID, pattern, todayText, bounds.after, bounds.through, api.SpecialtyContextID(ctx), canonicalPhone, diseasePattern, page.size, page.number*page.size)
-	if err != nil {
-		return nil, err
-	}
-	content := []PatientList{}
-	for rows.Next() {
-		var item PatientList
-		var last *time.Time
-		if err := rows.Scan(&item.ContextID, &item.ID, &item.Name, &item.Birth, &item.NationalID, &item.Phone, &item.Gender, &item.Encounters, &last, &item.LastEncounterDisease, &item.Pending); err != nil {
-			rows.Close()
-			return nil, err
+		where := `$3::date IS NOT NULL AND p.user_id=$1 AND p.annulled_at IS NULL AND ` + specialtyScopeSQL("$1", "$6", "p.specialty_context_id") + ` AND (lower(p.full_name) LIKE $2 ESCAPE '!' OR lower(p.national_id) LIKE $2 ESCAPE '!' OR lower(p.phone) LIKE $2 ESCAPE '!' OR p.phone=NULLIF($7, '')) AND (` + category + `) AND ($4::date IS NULL OR p.birth_date>$4::date) AND ($5::date IS NULL OR p.birth_date<=$5::date) AND (` + diseaseFilter + `)`
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM patients p"+latestJoin+" WHERE "+where, userID, pattern, todayText, bounds.after, bounds.through, api.SpecialtyContextID(ctx), canonicalPhone, diseasePattern).Scan(&total); err != nil {
+			return err
 		}
-		birth, err := time.Parse("2006-01-02", item.Birth)
+		rows, err := tx.Query(ctx, `SELECT p.specialty_context_id,p.id,p.full_name,p.birth_date::text,p.national_id,p.phone,p.gender,(SELECT count(*) FROM clinical_encounters e WHERE e.patient_id=p.id AND e.annulled_at IS NULL),(SELECT max(e.encounter_date) FROM clinical_encounters e WHERE e.patient_id=p.id AND e.annulled_at IS NULL),latest_enc.disease,`+pending+` FROM patients p`+latestJoin+` WHERE `+where+` ORDER BY `+page.order+` LIMIT $9 OFFSET $10`, userID, pattern, todayText, bounds.after, bounds.through, api.SpecialtyContextID(ctx), canonicalPhone, diseasePattern, page.size, page.number*page.size)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return err
 		}
-		item.Months = ageMonths(birth, today)
-		item.Age = directoryAge(birth, today, item.Months)
-		item.Group = ageGroup(item.Months)
-		if pediatrics {
-			item.Group = pediatricAgeGroup(birth, today)
-			if item.Months != nil && *item.Months == 0 {
-				item.Age = fmt.Sprintf("%d días", int(today.Sub(birth).Hours()/24))
+		defer rows.Close()
+		content = []PatientList{}
+		for rows.Next() {
+			var item PatientList
+			var last *time.Time
+			if err := rows.Scan(&item.ContextID, &item.ID, &item.Name, &item.Birth, &item.NationalID, &item.Phone, &item.Gender, &item.Encounters, &last, &item.LastEncounterDisease, &item.Pending); err != nil {
+				return err
 			}
+			birth, err := time.Parse("2006-01-02", item.Birth)
+			if err != nil {
+				return err
+			}
+			item.Months = ageMonths(birth, today)
+			item.Age = directoryAge(birth, today, item.Months)
+			item.Group = ageGroup(item.Months)
+			if pediatrics {
+				item.Group = pediatricAgeGroup(birth, today)
+				if item.Months != nil && *item.Months == 0 {
+					item.Age = fmt.Sprintf("%d días", int(today.Sub(birth).Hours()/24))
+				}
+			}
+			if last != nil {
+				date := last.In(s.viewZone(ctx)).Format("2006-01-02")
+				item.LastDate = &date
+			}
+			content = append(content, item)
 		}
-		if last != nil {
-			date := last.In(s.viewZone(ctx)).Format("2006-01-02")
-			item.LastDate = &date
-		}
-		content = append(content, item)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
+		return rows.Err()
+	})
+	if err != nil {
 		return nil, err
 	}
 	pages := (total + page.size - 1) / page.size
@@ -293,10 +269,6 @@ func (s *Service) ListPatients(ctx context.Context, userID string, query url.Val
 func (s *Service) DirectoryRoutes(mux *http.ServeMux) {
 	s.handle(mux, "GET /api/doctorchart/patients", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.ListPatients(r.Context(), api.User(r.Context()).UserID, r.URL.Query())
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		api.WriteJSON(w, 200, value)
+		clinicalReply(w, value, err, 200)
 	})
 }

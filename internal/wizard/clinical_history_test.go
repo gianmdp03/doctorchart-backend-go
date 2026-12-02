@@ -1,9 +1,13 @@
 package wizard
 
 import (
+	_ "embed"
 	"encoding/json"
 	"testing"
 )
+
+//go:embed clinical-history.json
+var clinicalHistoryJSON []byte
 
 func historyForm(t *testing.T) map[string]any {
 	t.Helper()

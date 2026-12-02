@@ -2,11 +2,7 @@ package clinics
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/mail"
@@ -16,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
+	"github.com/syntah/doctorchart-backend-go/internal/notifications"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -31,17 +28,8 @@ type staffSession struct {
 	hash    string
 }
 
-func staffHash(value string) string {
-	h := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(h[:])
-}
-func staffToken() string {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:])
-}
+func staffHash(value string) string { return notifications.Hash(value) }
+func staffToken() string            { return notifications.Token() }
 func staffEmail(raw string) (string, error) {
 	email := strings.ToLower(strings.TrimSpace(raw))
 	p, err := mail.ParseAddress(email)

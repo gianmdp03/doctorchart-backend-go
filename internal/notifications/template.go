@@ -168,8 +168,7 @@ func (s *Service) render(kind, key string, m Message) (mailclient.Message, error
 	}
 	text += "\n\nDoctor Chart · Aviso administrativo. Este correo no contiene información clínica.\n"
 	category := ""
-	switch {
-	case strings.HasPrefix(kind, "BOOKING_"):
+	if strings.HasPrefix(kind, "BOOKING_") {
 		category = "appointments"
 	}
 	return mailclient.Message{

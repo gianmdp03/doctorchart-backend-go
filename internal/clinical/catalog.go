@@ -80,12 +80,7 @@ func (s *Service) CatalogRoutes(mux *http.ServeMux) error {
 			api.WriteError(w, err)
 			return
 		}
-		if limit < 1 {
-			limit = 1
-		}
-		if limit > 50 {
-			limit = 50
-		}
+		limit = min(max(limit, 1), 50)
 		query := normalizeMedication(strings.TrimSpace(r.URL.Query().Get("query")))
 		result := []Medication{}
 		for _, medicine := range medications {
@@ -104,17 +99,11 @@ func (s *Service) CatalogRoutes(mux *http.ServeMux) error {
 			if err := s.workspaces.Feature(r.Context(), tx, api.User(r.Context()).UserID, "VACCINATION_CALENDAR"); err != nil {
 				return err
 			}
-			err := tx.QueryRow(r.Context(), "SELECT definition FROM vaccination_calendars WHERE id=$1", "argentina-2026-v1").Scan(&result)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return api.Failure(503, "VACCINATION_CALENDAR_UNAVAILABLE", "No se pudo cargar el calendario de vacunación.")
-			}
+			var err error
+			result, err = loadCalendarRaw(r.Context(), tx)
 			return err
 		})
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		api.WriteJSON(w, 200, result)
+		clinicalReply(w, result, err, 200)
 	})
 	s.handle(mux, "GET /api/doctorchart/charts", func(w http.ResponseWriter, r *http.Request) {
 		result := []Chart{}
@@ -136,11 +125,7 @@ func (s *Service) CatalogRoutes(mux *http.ServeMux) error {
 			}
 			return rows.Err()
 		})
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		api.WriteJSON(w, 200, result)
+		clinicalReply(w, result, err, 200)
 	})
 	s.handle(mux, "GET /api/doctorchart/workspace/charts", func(w http.ResponseWriter, r *http.Request) {
 		result := []ChartConfig{}
@@ -163,11 +148,7 @@ func (s *Service) CatalogRoutes(mux *http.ServeMux) error {
 			}
 			return rows.Err()
 		})
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		api.WriteJSON(w, 200, result)
+		clinicalReply(w, result, err, 200)
 	})
 	s.handle(mux, "PUT /api/doctorchart/workspace/charts", func(w http.ResponseWriter, r *http.Request) {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 26<<20))
@@ -205,11 +186,7 @@ func (s *Service) CatalogRoutes(mux *http.ServeMux) error {
 			}
 			return nil
 		})
-		if err != nil {
-			api.WriteError(w, err)
-			return
-		}
-		api.WriteJSON(w, 200, result)
+		clinicalReply(w, result, err, 200)
 	})
 	return nil
 }

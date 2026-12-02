@@ -86,19 +86,57 @@ func normalizeEncounterFormRaw(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 func normalizeEncounterFormMap(form map[string]any) (map[string]any, json.RawMessage, error) {
-	raw, err := json.Marshal(form)
-	if err != nil {
-		return nil, nil, err
+	if form == nil {
+		return nil, nil, api.Invalid("La definición de historia clínica no es válida.")
 	}
-	normalizedRaw, err := normalizeEncounterFormRaw(raw)
-	if err != nil {
-		return nil, nil, err
-	}
-	normalizedMap, err := wizard.Decode(normalizedRaw)
+	normalizedMap := wizard.EnsureEncounterDiseaseField(wizard.WithClinicalHistory(form))
+	normalizedRaw, err := json.Marshal(normalizedMap)
 	if err != nil {
 		return nil, nil, err
 	}
 	return normalizedMap, normalizedRaw, nil
+}
+
+func (s *Store) withLockedWorkspace(ctx context.Context, userID string, request map[string]any, ensureTemplates bool, fn func(context.Context, pgx.Tx, *workspace) error) error {
+	var scopeErr error
+	ctx, scopeErr = contextRequest(ctx, request)
+	if scopeErr != nil {
+		return scopeErr
+	}
+	return s.transaction(ctx, false, func(tx pgx.Tx) error {
+		w, err := readWorkspace(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if err := requireWorkspace(w); err != nil {
+			return err
+		}
+		if err := authorizeContext(w, request); err != nil {
+			return err
+		}
+		if ensureTemplates {
+			if err := ensureExistingContextTemplatesTx(ctx, tx, w); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
+			return err
+		}
+		return fn(ctx, tx, w)
+	})
+}
+
+func (s *Store) withLockedEncounterTemplate(ctx context.Context, userID string, id int64, request map[string]any, fn func(context.Context, pgx.Tx, *workspace, EncounterTemplate) error) error {
+	return s.withLockedWorkspace(ctx, userID, request, false, func(ctx context.Context, tx pgx.Tx, w *workspace) error {
+		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
+		}
+		if err != nil {
+			return err
+		}
+		return fn(ctx, tx, w, current)
+	})
 }
 
 func validateTemplateName(request map[string]any) (string, error) {
@@ -319,11 +357,6 @@ func (s *Store) ListEncounterTemplates(ctx context.Context, userID string) (Enco
 
 func (s *Store) CreateEncounterTemplate(ctx context.Context, userID string, request map[string]any) (EncounterTemplate, error) {
 	var result EncounterTemplate
-	var scopeErr error
-	ctx, scopeErr = contextRequest(ctx, request)
-	if scopeErr != nil {
-		return result, scopeErr
-	}
 	if err := api.Only(request, "specialtyContextId", "name", "baseTemplateId", "sourceTemplateId", "formDefinition"); err != nil {
 		return result, err
 	}
@@ -360,23 +393,7 @@ func (s *Store) CreateEncounterTemplate(ctx context.Context, userID string, requ
 		return result, api.Invalid("Indicá una plantilla base o una definición de historia clínica.")
 	}
 
-	err = s.transaction(ctx, false, func(tx pgx.Tx) error {
-		w, err := readWorkspace(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if err := requireWorkspace(w); err != nil {
-			return err
-		}
-		if err := authorizeContext(w, request); err != nil {
-			return err
-		}
-		if err := ensureExistingContextTemplatesTx(ctx, tx, w); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
-			return err
-		}
+	err = s.withLockedWorkspace(ctx, userID, request, true, func(ctx context.Context, tx pgx.Tx, w *workspace) error {
 		if baseTemplateID != nil {
 			var archived *time.Time
 			var baseFormRaw json.RawMessage
@@ -415,11 +432,6 @@ func (s *Store) CreateEncounterTemplate(ctx context.Context, userID string, requ
 
 func (s *Store) UpdateEncounterTemplate(ctx context.Context, userID string, id int64, request map[string]any) (EncounterTemplate, error) {
 	var result EncounterTemplate
-	var scopeErr error
-	ctx, scopeErr = contextRequest(ctx, request)
-	if scopeErr != nil {
-		return result, scopeErr
-	}
 	if err := api.Only(request, "specialtyContextId", "expectedVersion", "name", "formDefinition"); err != nil {
 		return result, err
 	}
@@ -440,27 +452,7 @@ func (s *Store) UpdateEncounterTemplate(ctx context.Context, userID string, id i
 		return result, err
 	}
 
-	err = s.transaction(ctx, false, func(tx pgx.Tx) error {
-		w, err := readWorkspace(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if err := requireWorkspace(w); err != nil {
-			return err
-		}
-		if err := authorizeContext(w, request); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
-			return err
-		}
-		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
-		}
-		if err != nil {
-			return err
-		}
+	err = s.withLockedEncounterTemplate(ctx, userID, id, request, func(ctx context.Context, tx pgx.Tx, w *workspace, current EncounterTemplate) error {
 		if current.ArchivedAt != nil {
 			return api.Failure(409, "ENCOUNTER_TEMPLATE_ARCHIVED", "La plantilla está archivada. Restaurala antes de editarla.")
 		}
@@ -489,11 +481,6 @@ func (s *Store) UpdateEncounterTemplate(ctx context.Context, userID string, id i
 
 func (s *Store) ArchiveEncounterTemplate(ctx context.Context, userID string, id int64, request map[string]any) (EncounterTemplate, error) {
 	var result EncounterTemplate
-	var scopeErr error
-	ctx, scopeErr = contextRequest(ctx, request)
-	if scopeErr != nil {
-		return result, scopeErr
-	}
 	if err := api.Only(request, "specialtyContextId", "expectedVersion"); err != nil {
 		return result, err
 	}
@@ -501,27 +488,7 @@ func (s *Store) ArchiveEncounterTemplate(ctx context.Context, userID string, id 
 	if err != nil {
 		return result, err
 	}
-	err = s.transaction(ctx, false, func(tx pgx.Tx) error {
-		w, err := readWorkspace(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if err := requireWorkspace(w); err != nil {
-			return err
-		}
-		if err := authorizeContext(w, request); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
-			return err
-		}
-		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
-		}
-		if err != nil {
-			return err
-		}
+	err = s.withLockedEncounterTemplate(ctx, userID, id, request, func(ctx context.Context, tx pgx.Tx, w *workspace, current EncounterTemplate) error {
 		if current.ArchivedAt != nil {
 			return api.Failure(409, "ENCOUNTER_TEMPLATE_ARCHIVED", "La plantilla ya está archivada.")
 		}
@@ -553,11 +520,6 @@ func (s *Store) ArchiveEncounterTemplate(ctx context.Context, userID string, id 
 
 func (s *Store) RestoreEncounterTemplate(ctx context.Context, userID string, id int64, request map[string]any) (EncounterTemplate, error) {
 	var result EncounterTemplate
-	var scopeErr error
-	ctx, scopeErr = contextRequest(ctx, request)
-	if scopeErr != nil {
-		return result, scopeErr
-	}
 	if err := api.Only(request, "specialtyContextId", "expectedVersion"); err != nil {
 		return result, err
 	}
@@ -565,27 +527,7 @@ func (s *Store) RestoreEncounterTemplate(ctx context.Context, userID string, id 
 	if err != nil {
 		return result, err
 	}
-	err = s.transaction(ctx, false, func(tx pgx.Tx) error {
-		w, err := readWorkspace(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if err := requireWorkspace(w); err != nil {
-			return err
-		}
-		if err := authorizeContext(w, request); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
-			return err
-		}
-		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
-		}
-		if err != nil {
-			return err
-		}
+	err = s.withLockedEncounterTemplate(ctx, userID, id, request, func(ctx context.Context, tx pgx.Tx, w *workspace, current EncounterTemplate) error {
 		if current.ArchivedAt == nil {
 			return api.Failure(409, "ENCOUNTER_TEMPLATE_ACTIVE", "La plantilla ya está activa.")
 		}
@@ -606,41 +548,17 @@ func (s *Store) RestoreEncounterTemplate(ctx context.Context, userID string, id 
 
 func (s *Store) SelectEncounterTemplate(ctx context.Context, userID string, id int64, request map[string]any) (EncounterTemplate, error) {
 	var result EncounterTemplate
-	var scopeErr error
-	ctx, scopeErr = contextRequest(ctx, request)
-	if scopeErr != nil {
-		return result, scopeErr
-	}
 	if err := api.Only(request, "specialtyContextId"); err != nil {
 		return result, err
 	}
-	err := s.transaction(ctx, false, func(tx pgx.Tx) error {
-		w, err := readWorkspace(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if err := requireWorkspace(w); err != nil {
-			return err
-		}
-		if err := authorizeContext(w, request); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
-			return err
-		}
-		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
-		}
-		if err != nil {
-			return err
-		}
+	err := s.withLockedEncounterTemplate(ctx, userID, id, request, func(ctx context.Context, tx pgx.Tx, w *workspace, current EncounterTemplate) error {
 		if current.ArchivedAt != nil {
 			return api.Failure(409, "ENCOUNTER_TEMPLATE_ARCHIVED", "La plantilla está archivada. Restaurala antes de seleccionarla.")
 		}
 		if _, err := tx.Exec(ctx, `UPDATE doctor_encounter_templates SET is_selected=false WHERE specialty_context_id=$1 AND workspace_id=$2 AND is_selected AND id<>$3`, w.ContextID, w.ID, id); err != nil {
 			return err
 		}
+		var err error
 		result, err = scanEncounterTemplate(tx.QueryRow(ctx, `UPDATE doctor_encounter_templates SET is_selected=true WHERE id=$1 AND specialty_context_id=$2 RETURNING `+encounterTemplateColumns, id, w.ContextID))
 		return err
 	})
@@ -649,11 +567,6 @@ func (s *Store) SelectEncounterTemplate(ctx context.Context, userID string, id i
 
 func (s *Store) ResetEncounterTemplateToDefault(ctx context.Context, userID string, id int64, request map[string]any) (EncounterTemplate, error) {
 	var result EncounterTemplate
-	var scopeErr error
-	ctx, scopeErr = contextRequest(ctx, request)
-	if scopeErr != nil {
-		return result, scopeErr
-	}
 	if err := api.Only(request, "specialtyContextId", "expectedVersion"); err != nil {
 		return result, err
 	}
@@ -662,27 +575,7 @@ func (s *Store) ResetEncounterTemplateToDefault(ctx context.Context, userID stri
 		return result, err
 	}
 
-	err = s.transaction(ctx, false, func(tx pgx.Tx) error {
-		w, err := readWorkspace(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if err := requireWorkspace(w); err != nil {
-			return err
-		}
-		if err := authorizeContext(w, request); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
-			return err
-		}
-		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
-		}
-		if err != nil {
-			return err
-		}
+	err = s.withLockedEncounterTemplate(ctx, userID, id, request, func(ctx context.Context, tx pgx.Tx, w *workspace, current EncounterTemplate) error {
 		if current.ArchivedAt != nil {
 			return api.Failure(409, "ENCOUNTER_TEMPLATE_ARCHIVED", "La plantilla está archivada. Restaurala antes de restablecerla.")
 		}
@@ -775,31 +668,10 @@ func (s *Store) ResetEncounterTemplateToDefault(ctx context.Context, userID stri
 
 func (s *Store) ImportDefaultEncounterTemplates(ctx context.Context, userID string, request map[string]any) (EncounterTemplatesResponse, error) {
 	var result EncounterTemplatesResponse
-	var scopeErr error
-	ctx, scopeErr = contextRequest(ctx, request)
-	if scopeErr != nil {
-		return result, scopeErr
-	}
 	if err := api.Only(request, "specialtyContextId"); err != nil {
 		return result, err
 	}
-	err := s.transaction(ctx, false, func(tx pgx.Tx) error {
-		w, err := readWorkspace(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		if err := requireWorkspace(w); err != nil {
-			return err
-		}
-		if err := authorizeContext(w, request); err != nil {
-			return err
-		}
-		if err := ensureExistingContextTemplatesTx(ctx, tx, w); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
-			return err
-		}
+	err := s.withLockedWorkspace(ctx, userID, request, true, func(ctx context.Context, tx pgx.Tx, w *workspace) error {
 		existingCodes := map[string]bool{}
 		activeNames := map[string]bool{}
 		maxOrder := -1
