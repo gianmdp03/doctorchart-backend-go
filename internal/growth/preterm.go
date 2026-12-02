@@ -449,11 +449,10 @@ func pretermDefinitionApplicable(d Definition, perinatalTotalDays *int, ageDays 
 	case strings.HasPrefix(d.ID, "preterm_nbs_ge33_"):
 		return gaDays >= PretermSplitDays && gaDays <= PretermMaxBirthDays
 	case strings.HasPrefix(d.ID, "preterm_png_"):
-		if gaDays >= PretermTermDays || ageDays < 0 {
+		if gaDays >= PretermTermDays || ageDays < 0 || ageDays > 730 {
 			return false
 		}
-		pmaDays := gaDays + ageDays
-		return pmaDays >= PretermMinPostDays && pmaDays <= PretermMaxPostDays
+		return true
 	default:
 		return false
 	}
@@ -462,7 +461,7 @@ func pretermDefinitionApplicable(d Definition, perinatalTotalDays *int, ageDays 
 func (r *PretermReferences) observationPoint(d Definition, gaDays int, o Observation) *Point {
 	totalDays := gaDays
 	if strings.HasPrefix(d.ID, "preterm_png_") {
-		if o.Source == "BIRTH" || o.AgeDays <= 0 {
+		if o.Source == "BIRTH" || o.AgeDays < 0 {
 			return nil
 		}
 		totalDays = gaDays + o.AgeDays
@@ -536,7 +535,7 @@ func (r *PretermReferences) PatientPretermCharts(sex string, perinatalTotalDays 
 		}
 		for _, o := range observations {
 			if isPNG {
-				if o.Source == "BIRTH" || o.AgeDays <= 0 {
+				if o.Source == "BIRTH" || o.AgeDays < 0 {
 					continue
 				}
 				pmaDays := gaDays + o.AgeDays

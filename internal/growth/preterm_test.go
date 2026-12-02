@@ -1,11 +1,14 @@
 package growth
 
 import (
+	"bytes"
 	"encoding/json"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 )
 
 type officialCentileTable struct {
@@ -191,6 +194,60 @@ func TestPretermPatientChartsDomainsAndSeparation(t *testing.T) {
 	for _, c := range nilCharts {
 		if c.Applicable || len(c.Points) != 0 {
 			t.Fatalf("expected chart %s inapplicable when GA is nil", c.Definition.ID)
+		}
+	}
+}
+
+func TestPretermPostnatalUnderTwoYearsAndEncounterFollowUp(t *testing.T) {
+	mapFS := fstest.MapFS{}
+	entries, err := fs.ReadDir(pretermFiles, "data/intergrowth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		p := "data/intergrowth/" + entry.Name()
+		b, err := fs.ReadFile(pretermFiles, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapFS[p] = &fstest.MapFile{Data: bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))}
+	}
+	refs, err := loadPretermReferences(mapFS)
+	if err != nil {
+		t.Fatalf("loadPretermReferences: %v", err)
+	}
+	f := func(v float64) *float64 { return &v }
+
+	// Extreme preterm (25+0 sem = 175d) at 3 days old (PMA 25+3) and at 14 months (425d <= 730d) stays applicable;
+	// after 2 years (800d > 730d) becomes historical-only.
+	ga25 := 175
+	earlyCharts := refs.PatientPretermCharts("FEMALE", &ga25, 3, nil)
+	for _, c := range earlyCharts {
+		if c.Definition.ID == "preterm_png_weight_girls" && !c.Applicable {
+			t.Fatal("expected postnatal follow-up chart applicable for 25w preterm at 3 days old (<2 years)")
+		}
+	}
+
+	ga32 := 224 // 32+0 sem
+	followObs := []Observation{
+		{Source: "BIRTH", Date: "2026-01-01", AgeDays: 0, Weight: f(1.65), Height: f(41.5), Head: f(29.0)},
+		{Source: "ENCOUNTER", Date: "2026-01-15", AgeDays: 14, Weight: f(1.95), Height: f(43.0), Head: f(30.4)},
+		{Source: "ENCOUNTER", Date: "2026-02-15", AgeDays: 45, Weight: f(2.85), Height: f(48.0), Head: f(33.5)},
+	}
+	underTwo := refs.PatientPretermCharts("MALE", &ga32, 425, followObs)
+	for _, c := range underTwo {
+		if c.Definition.ID == "preterm_png_weight_boys" {
+			if !c.Applicable || len(c.Points) != 2 {
+				t.Fatalf("expected 2 encounter follow-up points and applicable=true under 2 years, got applicable=%v pts=%d", c.Applicable, len(c.Points))
+			}
+		}
+	}
+	overTwo := refs.PatientPretermCharts("MALE", &ga32, 800, followObs)
+	for _, c := range overTwo {
+		if c.Definition.ID == "preterm_png_weight_boys" {
+			if c.Applicable || len(c.Points) != 2 {
+				t.Fatalf("expected applicable=false and 2 historical points over 2 years, got applicable=%v pts=%d", c.Applicable, len(c.Points))
+			}
 		}
 	}
 }

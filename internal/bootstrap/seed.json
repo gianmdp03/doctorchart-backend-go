@@ -350,8 +350,20 @@
                   "type": "NUMBER",
                   "unit": "sem",
                   "label": "Edad gestacional (EG)",
+                  "minimum": 22,
+                  "maximum": 44,
+                  "required": false,
+                  "placeholder": "22 a 44"
+                },
+                {
+                  "key": "gestationalAgeDays",
+                  "type": "NUMBER",
+                  "unit": "días",
+                  "label": "Edad gestacional (días adicionales)",
                   "minimum": 0,
-                  "required": false
+                  "maximum": 6,
+                  "required": false,
+                  "placeholder": "0 a 6 (ej.: 5 para 32+5)"
                 },
                 {
                   "key": "birthWeightGrams",
@@ -359,7 +371,29 @@
                   "unit": "g",
                   "label": "Peso al nacer",
                   "minimum": 0,
-                  "required": false
+                  "maximum": 10000,
+                  "required": false,
+                  "placeholder": "Ej.: 1550"
+                },
+                {
+                  "key": "birthLengthCm",
+                  "type": "NUMBER",
+                  "unit": "cm",
+                  "label": "Longitud / talla al nacer",
+                  "minimum": 10,
+                  "maximum": 80,
+                  "required": false,
+                  "placeholder": "Ej.: 40.5"
+                },
+                {
+                  "key": "birthHeadCircumferenceCm",
+                  "type": "NUMBER",
+                  "unit": "cm",
+                  "label": "Perímetro cefálico al nacer",
+                  "minimum": 10,
+                  "maximum": 60,
+                  "required": false,
+                  "placeholder": "Ej.: 28.0"
                 },
                 {
                   "key": "deliveryType",
@@ -1143,8 +1177,20 @@
                   "type": "NUMBER",
                   "unit": "sem",
                   "label": "Edad gestacional (EG)",
+                  "minimum": 22,
+                  "maximum": 44,
+                  "required": false,
+                  "placeholder": "22 a 44"
+                },
+                {
+                  "key": "gestationalAgeDays",
+                  "type": "NUMBER",
+                  "unit": "días",
+                  "label": "Edad gestacional (días adicionales)",
                   "minimum": 0,
-                  "required": false
+                  "maximum": 6,
+                  "required": false,
+                  "placeholder": "0 a 6 (ej.: 5 para 32+5)"
                 },
                 {
                   "key": "birthWeightGrams",
@@ -1152,7 +1198,29 @@
                   "unit": "g",
                   "label": "Peso al nacer",
                   "minimum": 0,
-                  "required": false
+                  "maximum": 10000,
+                  "required": false,
+                  "placeholder": "Ej.: 1550"
+                },
+                {
+                  "key": "birthLengthCm",
+                  "type": "NUMBER",
+                  "unit": "cm",
+                  "label": "Longitud / talla al nacer",
+                  "minimum": 10,
+                  "maximum": 80,
+                  "required": false,
+                  "placeholder": "Ej.: 40.5"
+                },
+                {
+                  "key": "birthHeadCircumferenceCm",
+                  "type": "NUMBER",
+                  "unit": "cm",
+                  "label": "Perímetro cefálico al nacer",
+                  "minimum": 10,
+                  "maximum": 60,
+                  "required": false,
+                  "placeholder": "Ej.: 28.0"
                 },
                 {
                   "key": "deliveryType",

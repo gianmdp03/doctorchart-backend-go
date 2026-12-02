@@ -264,8 +264,40 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 			if minOK && n < min || maxOK && n > max {
 				issue(key, "OUT_OF_RANGE")
 			}
-			if contains([]string{"weightKg", "heightCm", "headCircumferenceCm", "weight", "height", "headCircumference", "measure", "encounter.weightKg", "encounter.heightCm", "encounter.headCircumferenceCm"}, key) && n <= 0 {
+			if encounterMeasurementField(key) && n <= 0 {
 				issue(key, "POSITIVE_REQUIRED")
+			}
+			unchangedPrevious := false
+			if prevN, prevOK := number(previous[key]); prevOK && prevN == n {
+				unchangedPrevious = true
+			}
+			if !unchangedPrevious {
+				if perinatalWeeksField(key) {
+					if n != math.RoundToEven(n) {
+						issue(key, "INVALID_INTEGER")
+					} else if n < 22 || n > 44 {
+						issue(key, "OUT_OF_RANGE")
+					}
+				} else if perinatalDaysField(key) {
+					if n != math.RoundToEven(n) {
+						issue(key, "INVALID_INTEGER")
+					} else if n < 0 || n > 6 {
+						issue(key, "OUT_OF_RANGE")
+					} else if n > 0 {
+						weeksKey := findProjectedFieldKey(fields, visible, "patient.perinatalInfo.gestationalAgeWeeks")
+						if weeksKey != "" && values[weeksKey] == nil {
+							issue(weeksKey, "REQUIRED")
+						} else if w, wOK := number(values[weeksKey]); wOK && w == 44 {
+							issue(key, "OUT_OF_RANGE")
+						}
+					}
+				} else if birthMax := birthMeasurementMax(key); birthMax > 0 {
+					if n <= 0 {
+						issue(key, "POSITIVE_REQUIRED")
+					} else if n > birthMax {
+						issue(key, "OUT_OF_RANGE")
+					}
+				}
 			}
 			minimum := -1.0
 			if contains([]string{"siblingsCount", "count", "patient.guardianInfo.siblingsCount"}, key) {
@@ -400,16 +432,74 @@ func projectValue(key string, value any, projections map[string]any) {
 		target = "encounter.followUpInstructions"
 	case "followUpInstructions", "followUpDate":
 		target = "encounter." + key
-	case "weightKg", "weight":
+	case "gestationalAgeWeeks":
+		target = "patient.perinatalInfo.gestationalAgeWeeks"
+	case "gestationalAgeDays":
+		target = "patient.perinatalInfo.gestationalAgeDays"
+	case "birthWeightGrams":
+		target = "patient.birthMeasurements.weightKg"
+		if n, ok := number(value); ok {
+			value = math.Round(n*100) / 100000.0
+		}
+	case "birthWeightKg":
+		target = "patient.birthMeasurements.weightKg"
+	case "birthLengthCm", "birthHeightCm":
+		target = "patient.birthMeasurements.heightCm"
+	case "birthHeadCircumferenceCm":
+		target = "patient.birthMeasurements.headCircumferenceCm"
+	case "weightKg", "weight", "Peso", "peso", "pesoKg", "Peso_kg", "peso_kg":
 		target = "encounter.weightKg"
-	case "heightCm", "height":
+	case "heightCm", "height", "Talla", "talla", "tallaCm", "Talla_cm", "Longitud", "longitud", "longitudCm", "Longitud_cm", "Longitud_talla", "longitud_talla":
 		target = "encounter.heightCm"
-	case "headCircumferenceCm", "headCircumference":
+	case "headCircumferenceCm", "headCircumference", "Perimetro_cefalico", "perimetro_cefalico", "perimetroCefalico", "PerimetroCefalico":
 		target = "encounter.headCircumferenceCm"
 	}
 	if target != "" {
 		projections[target] = value
 	}
+}
+
+func encounterMeasurementField(key string) bool {
+	switch key {
+	case "weightKg", "heightCm", "headCircumferenceCm", "weight", "height", "headCircumference", "measure",
+		"encounter.weightKg", "encounter.heightCm", "encounter.headCircumferenceCm",
+		"Peso", "peso", "pesoKg", "Peso_kg", "peso_kg",
+		"Talla", "talla", "tallaCm", "Talla_cm", "Longitud", "longitud", "longitudCm", "Longitud_cm", "Longitud_talla", "longitud_talla",
+		"Perimetro_cefalico", "perimetro_cefalico", "perimetroCefalico", "PerimetroCefalico":
+		return true
+	}
+	return false
+}
+
+func perinatalWeeksField(key string) bool {
+	return key == "gestationalAgeWeeks" || key == "patient.perinatalInfo.gestationalAgeWeeks"
+}
+
+func perinatalDaysField(key string) bool {
+	return key == "gestationalAgeDays" || key == "patient.perinatalInfo.gestationalAgeDays"
+}
+
+func birthMeasurementMax(key string) float64 {
+	switch key {
+	case "birthWeightGrams":
+		return 20000
+	case "birthWeightKg", "patient.birthMeasurements.weightKg":
+		return 20
+	case "birthLengthCm", "birthHeightCm", "patient.birthMeasurements.heightCm":
+		return 100
+	case "birthHeadCircumferenceCm", "patient.birthMeasurements.headCircumferenceCm":
+		return 70
+	}
+	return 0
+}
+
+func findProjectedFieldKey(fields map[string]formField, visible func(string) bool, target string) string {
+	for key := range fields {
+		if visible(key) && contains(projectionTargets(key), target) {
+			return key
+		}
+	}
+	return ""
 }
 func historyLines(value any) any {
 	if text, ok := value.(string); ok {

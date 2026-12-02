@@ -2,6 +2,7 @@ package wizard
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -69,8 +70,38 @@ func ClinicalProjections(form, values map[string]any) map[string]any {
 				continue
 			}
 		}
+		if isNumericMeasurementTarget(target) || isPerinatalIntegerTarget(target) {
+			if field.data["type"] != "NUMBER" {
+				continue
+			}
+		}
 		projected := map[string]any{}
 		projectValue(key, values[key], projected)
+		if isNumericMeasurementTarget(target) {
+			if projected[target] == nil {
+				continue
+			}
+			n, ok := number(projected[target])
+			if !ok || n <= 0 {
+				continue
+			}
+			projected[target] = n
+		} else if isPerinatalIntegerTarget(target) {
+			if projected[target] == nil {
+				continue
+			}
+			n, ok := number(projected[target])
+			if !ok || n != math.RoundToEven(n) {
+				continue
+			}
+			if target == "patient.perinatalInfo.gestationalAgeWeeks" && (n < 22 || n > 44) {
+				continue
+			}
+			if target == "patient.perinatalInfo.gestationalAgeDays" && (n < 0 || n > 6) {
+				continue
+			}
+			projected[target] = int(n)
+		}
 		if target == "patient.nationalId" || target == "patient.insurance" || target == "patient.insurance.plan" || target == "patient.insurance.affiliate" {
 			if textVal, ok := projected[target].(string); ok {
 				textVal = strings.TrimSpace(textVal)
@@ -81,6 +112,11 @@ func ClinicalProjections(form, values map[string]any) map[string]any {
 			}
 		}
 		result[target] = projected[target]
+	}
+	if weeks, ok := result["patient.perinatalInfo.gestationalAgeWeeks"].(int); ok {
+		if days, okDays := result["patient.perinatalInfo.gestationalAgeDays"].(int); okDays && weeks*7+days > 44*7 {
+			result["patient.perinatalInfo.gestationalAgeDays"] = nil
+		}
 	}
 	_, protectedFirst := fields["sys_firstName"]
 	_, protectedLast := fields["sys_lastName"]
@@ -120,4 +156,17 @@ func projectionCollisions(form map[string]any) []string {
 		}
 	}
 	return issues
+}
+
+func isNumericMeasurementTarget(target string) bool {
+	switch target {
+	case "encounter.weightKg", "encounter.heightCm", "encounter.headCircumferenceCm",
+		"patient.birthMeasurements.weightKg", "patient.birthMeasurements.heightCm", "patient.birthMeasurements.headCircumferenceCm":
+		return true
+	}
+	return false
+}
+
+func isPerinatalIntegerTarget(target string) bool {
+	return target == "patient.perinatalInfo.gestationalAgeWeeks" || target == "patient.perinatalInfo.gestationalAgeDays"
 }

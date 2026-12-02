@@ -43,7 +43,8 @@ func (s *Store) CreateSpecialty(ctx context.Context, request map[string]any) (Sp
 		return result, err
 	}
 	if patientForm, ok := definition["patientForm"].(map[string]any); ok {
-		definition["patientForm"] = wizard.EnsurePatientAffiliateField(patientForm)
+		updated := wizard.EnsurePatientAffiliateField(patientForm)
+		definition["patientForm"] = wizard.EnsurePerinatalGrowthFields(updated)
 	}
 	if err := s.validator.Validate(definition); err != nil {
 		return result, err

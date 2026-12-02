@@ -116,6 +116,9 @@ func scanPatient(row pgx.Row) (Patient, error) {
 		err = normalizePatientHistory(&p)
 	}
 	if err == nil {
+		err = syncPatientPerinatal(&p)
+	}
+	if err == nil {
 		err = projectPatientIdentity(&p)
 	}
 	return p, err
@@ -129,13 +132,13 @@ func normalizePatientSnapshot(p *Patient) error {
 	if err != nil || form == nil {
 		return err
 	}
-	if wizard.HasPatientAffiliateField(map[string]any{"patientForm": form}) {
+	hasAffiliate := wizard.HasPatientAffiliateField(map[string]any{"patientForm": form})
+	hasPerinatal := wizard.HasPerinatalGrowthFields(form)
+	if hasAffiliate && hasPerinatal {
 		return nil
 	}
 	updated := wizard.EnsurePatientAffiliateField(form)
-	if !wizard.HasPatientAffiliateField(map[string]any{"patientForm": updated}) {
-		return nil
-	}
+	updated = wizard.EnsurePerinatalGrowthFields(updated)
 	encoded, err := json.Marshal(updated)
 	if err != nil {
 		return err
@@ -344,6 +347,7 @@ func applyPatient(p *Patient, evaluation wizard.Evaluation) error {
 	if personal == nil {
 		personal = map[string]any{}
 	}
+	applyProjectedPerinatal(personal, projections)
 	dates, err := decodeHistoryDates(p.Personal)
 	if err != nil {
 		return err
