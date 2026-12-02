@@ -18,47 +18,54 @@ import (
 
 // Fixed labels keep routes, queries and request bodies out of the audit table.
 var accessOperations = map[string]string{
-	"GET /api/doctorchart/patients":                                                 "PATIENT_SEARCH",
-	"POST /api/doctorchart/patients/check-dni":                                      "PATIENT_SEARCH",
-	"GET /api/doctorchart/patients/{id}":                                            "PATIENT_READ",
-	"GET /api/doctorchart/patients/archived":                                        "PATIENT_ARCHIVE_LIST",
-	"GET /api/doctorchart/patients/{id}/clinical-summary":                           "CLINICAL_SUMMARY",
-	"GET /api/doctorchart/patients/{id}/revisions":                                  "CLINICAL_REVISIONS",
-	"GET /api/doctorchart/patients/{id}/revisions/calculations":                     "ARCHIVED_CALCULATIONS",
-	"GET /api/doctorchart/patients/{id}/growth":                                     "GROWTH_READ",
-	"GET /api/doctorchart/patients/{id}/measurements":                               "MEASUREMENTS_READ",
-	"GET /api/doctorchart/patients/{id}/vaccinations":                               "VACCINATIONS_READ",
-	"GET /api/doctorchart/encounters":                                               "ENCOUNTER_SEARCH",
-	"GET /api/doctorchart/encounters/dashboard":                                     "ENCOUNTER_DASHBOARD",
-	"GET /api/doctorchart/encounters/{id}":                                          "ENCOUNTER_READ",
-	"GET /api/doctorchart/encounters/patient/{patientId}":                           "PATIENT_ENCOUNTERS",
-	"GET /api/doctorchart/encounters/patient/{patientId}/specialty/{specialtyId}":   "PATIENT_ENCOUNTERS",
-	"GET /api/doctorchart/patients/{patientId}/prescriptions":                       "PRESCRIPTIONS_READ",
-	"GET /api/doctorchart/patients/{patientId}/prescriptions/{recordId}":            "PRESCRIPTION_READ",
-	"GET /api/doctorchart/patients/{patientId}/prescriptions/{recordId}/print":      "PRESCRIPTION_PRINT_DATA",
-	"GET /api/doctorchart/patients/{patientId}/prescriptions/{recordId}/pdf":        "PRESCRIPTION_PDF",
-	"GET /api/doctorchart/patients/{patientId}/encounters/{recordId}/print":         "ENCOUNTER_PRINT_DATA",
-	"GET /api/doctorchart/patients/{patientId}/encounters/{recordId}/pdf":           "ENCOUNTER_PDF",
-	"GET /api/doctorchart/patients/{patientId}/clinical-history/pdf":                "CLINICAL_HISTORY_PDF",
-	"GET /api/doctorchart/patients/{patientId}/studies":                                            "STUDIES_READ",
-	"GET /api/doctorchart/patients/{patientId}/studies/{studyId}":                                  "STUDY_READ",
-	"GET /api/doctorchart/patients/{patientId}/studies/{studyId}/file":                             "STUDY_DOWNLOAD",
-	"GET /api/doctorchart/patients/{patientId}/revisions/studies/{studyId}/file":                   "ARCHIVED_STUDY_DOWNLOAD",
-	"GET /api/doctorchart/patients/{patientId}/whatsapp-consultations":                            "WHATSAPP_CONSULTATIONS_READ",
-	"POST /api/doctorchart/patients/{patientId}/whatsapp-consultations":                           "WHATSAPP_CONSULTATION_CREATE",
-	"GET /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}":           "WHATSAPP_CONSULTATION_READ",
-	"PUT /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}":           "WHATSAPP_CONSULTATION_UPDATE",
-	"DELETE /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}":        "WHATSAPP_CONSULTATION_ANNUL",
-	"GET /api/doctorchart/calculators/patients/{patientId}/history":                 "CALCULATION_HISTORY",
-	"GET /api/doctorchart/calculators/patients/{patientId}/autofill":                "CALCULATION_AUTOFILL",
-	"POST /api/doctorchart/calculators/execute":                                     "CALCULATION_EXECUTE",
-	"GET /api/doctorchart/workspace/clinical-access":                                "AUDIT_READ",
-	"POST /api/doctorchart/patients/{patientId}/prescriptions/{recordId}/documents": "DOCUMENT_ISSUE",
-	"POST /api/doctorchart/patients/{patientId}/encounters/{recordId}/documents":    "DOCUMENT_ISSUE",
-	"GET /api/doctorchart/patients/{patientId}/documents":                           "DOCUMENT_LIST",
-	"GET /api/doctorchart/patients/{patientId}/documents/{documentId}/pdf":          "DOCUMENT_REPRINT",
-	"POST /api/doctorchart/patients/{patientId}/documents/{documentId}/annul":       "DOCUMENT_ANNUL",
-	"POST /api/doctorchart/patients/{patientId}/export":                             "CHART_EXPORT_DOWNLOAD",
+	"GET /api/doctorchart/patients":                                                        "PATIENT_SEARCH",
+	"POST /api/doctorchart/patients/check-dni":                                             "PATIENT_SEARCH",
+	"GET /api/doctorchart/patients/{id}":                                                   "PATIENT_READ",
+	"GET /api/doctorchart/patients/archived":                                               "PATIENT_ARCHIVE_LIST",
+	"GET /api/doctorchart/patients/{id}/clinical-summary":                                  "CLINICAL_SUMMARY",
+	"GET /api/doctorchart/patients/{id}/revisions":                                         "CLINICAL_REVISIONS",
+	"GET /api/doctorchart/patients/{id}/revisions/calculations":                            "ARCHIVED_CALCULATIONS",
+	"GET /api/doctorchart/patients/{id}/growth":                                            "GROWTH_READ",
+	"GET /api/doctorchart/patients/{id}/measurements":                                      "MEASUREMENTS_READ",
+	"GET /api/doctorchart/patients/{id}/vaccinations":                                      "VACCINATIONS_READ",
+	"GET /api/doctorchart/encounters":                                                      "ENCOUNTER_SEARCH",
+	"GET /api/doctorchart/encounters/dashboard":                                            "ENCOUNTER_DASHBOARD",
+	"GET /api/doctorchart/encounters/{id}":                                                 "ENCOUNTER_READ",
+	"GET /api/doctorchart/encounters/patient/{patientId}":                                  "PATIENT_ENCOUNTERS",
+	"GET /api/doctorchart/encounters/patient/{patientId}/specialty/{specialtyId}":          "PATIENT_ENCOUNTERS",
+	"GET /api/doctorchart/patients/{patientId}/prescriptions":                              "PRESCRIPTIONS_READ",
+	"GET /api/doctorchart/patients/{patientId}/prescriptions/{recordId}":                   "PRESCRIPTION_READ",
+	"GET /api/doctorchart/patients/{patientId}/prescriptions/{recordId}/print":             "PRESCRIPTION_PRINT_DATA",
+	"GET /api/doctorchart/patients/{patientId}/prescriptions/{recordId}/pdf":               "PRESCRIPTION_PDF",
+	"GET /api/doctorchart/patients/{patientId}/encounters/{recordId}/print":                "ENCOUNTER_PRINT_DATA",
+	"GET /api/doctorchart/patients/{patientId}/encounters/{recordId}/pdf":                  "ENCOUNTER_PDF",
+	"GET /api/doctorchart/patients/{patientId}/clinical-history/pdf":                       "CLINICAL_HISTORY_PDF",
+	"GET /api/doctorchart/patients/{patientId}/clinical-history/complete/pdf":              "CLINICAL_HISTORY_COMPLETE_PDF",
+	"GET /api/doctorchart/patients/{patientId}/clinical-summaries":                         "CLINICAL_SUMMARIES_READ",
+	"POST /api/doctorchart/patients/{patientId}/clinical-summaries":                        "CLINICAL_SUMMARY_CREATE",
+	"GET /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}":             "CLINICAL_SUMMARY_READ",
+	"PUT /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}":             "CLINICAL_SUMMARY_UPDATE",
+	"DELETE /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}":          "CLINICAL_SUMMARY_ANNUL",
+	"GET /api/doctorchart/patients/{patientId}/clinical-summaries/{summaryId}/pdf":         "CLINICAL_SUMMARY_PDF",
+	"GET /api/doctorchart/patients/{patientId}/studies":                                    "STUDIES_READ",
+	"GET /api/doctorchart/patients/{patientId}/studies/{studyId}":                          "STUDY_READ",
+	"GET /api/doctorchart/patients/{patientId}/studies/{studyId}/file":                     "STUDY_DOWNLOAD",
+	"GET /api/doctorchart/patients/{patientId}/revisions/studies/{studyId}/file":           "ARCHIVED_STUDY_DOWNLOAD",
+	"GET /api/doctorchart/patients/{patientId}/whatsapp-consultations":                     "WHATSAPP_CONSULTATIONS_READ",
+	"POST /api/doctorchart/patients/{patientId}/whatsapp-consultations":                    "WHATSAPP_CONSULTATION_CREATE",
+	"GET /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}":    "WHATSAPP_CONSULTATION_READ",
+	"PUT /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}":    "WHATSAPP_CONSULTATION_UPDATE",
+	"DELETE /api/doctorchart/patients/{patientId}/whatsapp-consultations/{consultationId}": "WHATSAPP_CONSULTATION_ANNUL",
+	"GET /api/doctorchart/calculators/patients/{patientId}/history":                        "CALCULATION_HISTORY",
+	"GET /api/doctorchart/calculators/patients/{patientId}/autofill":                       "CALCULATION_AUTOFILL",
+	"POST /api/doctorchart/calculators/execute":                                            "CALCULATION_EXECUTE",
+	"GET /api/doctorchart/workspace/clinical-access":                                       "AUDIT_READ",
+	"POST /api/doctorchart/patients/{patientId}/prescriptions/{recordId}/documents":        "DOCUMENT_ISSUE",
+	"POST /api/doctorchart/patients/{patientId}/encounters/{recordId}/documents":           "DOCUMENT_ISSUE",
+	"GET /api/doctorchart/patients/{patientId}/documents":                                  "DOCUMENT_LIST",
+	"GET /api/doctorchart/patients/{patientId}/documents/{documentId}/pdf":                 "DOCUMENT_REPRINT",
+	"POST /api/doctorchart/patients/{patientId}/documents/{documentId}/annul":              "DOCUMENT_ANNUL",
+	"POST /api/doctorchart/patients/{patientId}/export":                                    "CHART_EXPORT_DOWNLOAD",
 }
 
 type accessKey struct{}
@@ -90,7 +97,7 @@ func (s *Service) accessBoundary(w http.ResponseWriter, r *http.Request, operati
 		ResponseWriter: w, store: s, ctx: r.Context(), operation: operation, requestID: requestID,
 		patientID: auditID(r, "patientId"),
 	}
-	for _, key := range []string{"documentId", "studyId", "consultationId", "recordId", "id"} {
+	for _, key := range []string{"documentId", "studyId", "consultationId", "summaryId", "recordId", "id"} {
 		if value := auditID(r, key); value != nil {
 			a.entityID = value
 			break
@@ -141,7 +148,7 @@ func (a *accessWriter) WriteHeader(status int) {
 	switch {
 	case status >= 200 && status < 400:
 		outcome = "AUTHORIZED"
-		if a.operation == "ENCOUNTER_PDF" || a.operation == "PRESCRIPTION_PDF" {
+		if a.operation == "ENCOUNTER_PDF" || a.operation == "PRESCRIPTION_PDF" || a.operation == "CLINICAL_SUMMARY_PDF" || a.operation == "CLINICAL_HISTORY_COMPLETE_PDF" {
 			outcome = "ARTIFACT_READY"
 		}
 	case status >= 400 && status < 500:

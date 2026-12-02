@@ -106,7 +106,11 @@ func CheckRuntime(ctx context.Context, pool *pgxpool.Pool, role string) (time.Ti
 	if err != nil {
 		return initialized, err
 	}
-	if err = validateMarker(ctx, tx, digest(Schema), expected); err != nil {
+	checksum, err := schemaChecksumForVersion(currentVersion)
+	if err != nil {
+		return initialized, err
+	}
+	if err = validateMarker(ctx, tx, checksum, expected); err != nil {
 		return initialized, err
 	}
 	if err = validateCatalog(ctx, tx, expected); err != nil {

@@ -253,6 +253,7 @@ func parseSignatureQuery(r *http.Request) (string, *int64, error) {
 
 func (s *Service) PrintRoutes(mux *http.ServeMux) {
 	s.documentRoutes(mux)
+	s.completeHistoryPrintRoute(mux)
 	handler := func(encounter, pdf bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			var err error

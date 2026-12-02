@@ -63,16 +63,32 @@ const emptySQL = `SELECT NOT EXISTS(
  UNION ALL SELECT 1 FROM pg_extension WHERE extname<>'plpgsql'
 )`
 
-// Fingerprints derived by applying schema.sql to empty PostgreSQL 17, 18 and 19 databases.
+// Fingerprints derived by applying schema.sql (v20) and incremental migrations
+// to empty PostgreSQL 17, 18 and 19 databases.
 func catalogForMajor(major int) (string, error) {
-	switch major {
-	case 17:
-		return "b3dfa4c1d4bcdac7b61daba5358408cc281a5cd65c5ce475b74f8720496a68c7", nil
-	case 18, 19:
-		return "ba1da24c1a261c2ecc132c470510dd60bb1801bf7c050c22baa64b9fa681a720", nil
+	return catalogForVersionMajor(currentVersion, major)
+}
+
+func catalogForVersionMajor(version, major int) (string, error) {
+	switch version {
+	case 20:
+		switch major {
+		case 17:
+			return "b3dfa4c1d4bcdac7b61daba5358408cc281a5cd65c5ce475b74f8720496a68c7", nil
+		case 18, 19:
+			return "ba1da24c1a261c2ecc132c470510dd60bb1801bf7c050c22baa64b9fa681a720", nil
+		}
+	case 21:
+		switch major {
+		case 17:
+			return "958fbe1176fac8390a09c2875b5fbe7aaa1c0e8428b03ec5a721ddba116b1717", nil
+		case 18, 19:
+			return "a202f01a3a8b459cc46bfd4c057cefa9248556096bca2c7e54c28d5c2353c12b", nil
+		}
 	default:
-		return "", fmt.Errorf("unsupported PostgreSQL major version %d; no schema changes performed", major)
+		return "", fmt.Errorf("unsupported schema version %d; no schema changes performed", version)
 	}
+	return "", fmt.Errorf("unsupported PostgreSQL major version %d; no schema changes performed", major)
 }
 
 func validateCatalog(ctx context.Context, tx pgx.Tx, expected string) error {

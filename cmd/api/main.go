@@ -133,6 +133,7 @@ func run() error {
 	clinicalService.CalculatorRoutes(mux)
 	clinicalService.StudyRoutes(mux)
 	clinicalService.WhatsAppConsultationRoutes(mux)
+	clinicalService.ClinicalSummaryRoutes(mux)
 	clinicalService.PrintRoutes(mux)
 	exports, err := dataexport.New(ctx, pool, files, c.BillingURL, c.BillingSecret)
 	if err != nil {

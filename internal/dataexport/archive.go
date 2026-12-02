@@ -457,7 +457,8 @@ func writeContext(ctx context.Context, tx pgx.Tx, w io.Writer, owner string, sc 
 		EXISTS(SELECT 1 FROM patient_prescription_records r WHERE r.patient_id=p.id),
 		EXISTS(SELECT 1 FROM patient_vaccinations v WHERE v.patient_id=p.id),
 		EXISTS(SELECT 1 FROM clinical_document_issues d WHERE d.patient_id=p.id),
-		EXISTS(SELECT 1 FROM patient_whatsapp_consultations w WHERE w.patient_id=p.id)
+		EXISTS(SELECT 1 FROM patient_whatsapp_consultations w WHERE w.patient_id=p.id),
+		EXISTS(SELECT 1 FROM patient_clinical_summaries cs WHERE cs.patient_id=p.id)
 		FROM patients p WHERE p.user_id=$1 AND p.specialty_context_id=$2 ORDER BY p.full_name,p.id`, owner, sc.ID)
 	if err != nil {
 		return err
@@ -467,9 +468,9 @@ func writeContext(ctx context.Context, tx pgx.Tx, w io.Writer, owner string, sc 
 		var id int64
 		var name string
 		var archived bool
-		var canVisit [7]bool
+		var canVisit [8]bool
 		canVisit[0] = true
-		if err := rows.Scan(&id, &name, &archived, &canVisit[1], &canVisit[2], &canVisit[3], &canVisit[4], &canVisit[5], &canVisit[6]); err != nil {
+		if err := rows.Scan(&id, &name, &archived, &canVisit[1], &canVisit[2], &canVisit[3], &canVisit[4], &canVisit[5], &canVisit[6], &canVisit[7]); err != nil {
 			return err
 		}
 		status := ""
@@ -479,7 +480,7 @@ func writeContext(ctx context.Context, tx pgx.Tx, w io.Writer, owner string, sc 
 		if _, err := fmt.Fprintf(w, `<article><h3>%s%s</h3><p>Ficha %d</p><ul>`, html.EscapeString(name), status, id); err != nil {
 			return err
 		}
-		for i, section := range []string{"fichas", "consultas", "estudios", "recetas-y-ordenes", "vacunas", "emisiones", "consultas-whatsapp"} {
+		for i, section := range []string{"fichas", "consultas", "estudios", "recetas-y-ordenes", "vacunas", "emisiones", "consultas-whatsapp", "resumenes-hc"} {
 			if !canVisit[i] {
 				continue
 			}
@@ -499,7 +500,7 @@ func writeContext(ctx context.Context, tx pgx.Tx, w io.Writer, owner string, sc 
 }
 
 func sectionTitle(name string) string {
-	titles := map[string]string{"fichas": "Fichas", "consultas": "Consultas", "estudios": "Estudios y adjuntos", "recetas-y-ordenes": "Recetas y órdenes", "vacunas": "Vacunas", "emisiones": "Documentos emitidos", "consultas-whatsapp": "Consultas por WhatsApp", "especialidades": "Especialidades, wizards y borradores", "calculos": "Cálculos", "auditoria-accesos": "Auditoría de accesos"}
+	titles := map[string]string{"fichas": "Fichas", "consultas": "Consultas", "estudios": "Estudios y adjuntos", "recetas-y-ordenes": "Recetas y órdenes", "vacunas": "Vacunas", "emisiones": "Documentos emitidos", "consultas-whatsapp": "Consultas por WhatsApp", "resumenes-hc": "Resúmenes de historia clínica", "especialidades": "Especialidades, wizards y borradores", "calculos": "Cálculos", "auditoria-accesos": "Auditoría de accesos"}
 	if title := titles[name]; title != "" {
 		return title
 	}
@@ -552,17 +553,18 @@ func writeSectionPage(ctx context.Context, tx pgx.Tx, w io.Writer, section secti
 
 func writeRecord(w io.Writer, row []byte, up, table string) error {
 	var summary struct {
-		ID        string          `json:"id"`
-		Name      string          `json:"full_name"`
-		Study     string          `json:"study_name"`
-		Original  string          `json:"original_file_name"`
-		Code      string          `json:"code"`
+		ID          string          `json:"id"`
+		Name        string          `json:"full_name"`
+		Study       string          `json:"study_name"`
+		Original    string          `json:"original_file_name"`
+		Code        string          `json:"code"`
 		When        string          `json:"encounter_date"`
 		ConsultedAt string          `json:"consulted_at"`
+		Label       string          `json:"label"`
 		Complaint   string          `json:"chief_complaint"`
-		File      string          `json:"archivo"`
-		Form      json.RawMessage `json:"form_definition_snapshot"`
-		Values    json.RawMessage `json:"form_values"`
+		File        string          `json:"archivo"`
+		Form        json.RawMessage `json:"form_definition_snapshot"`
+		Values      json.RawMessage `json:"form_values"`
 	}
 	if err := json.Unmarshal(row, &summary); err != nil {
 		return err
@@ -579,6 +581,9 @@ func writeRecord(w io.Writer, row []byte, up, table string) error {
 	}
 	if table == "patient_whatsapp_consultations" {
 		label = strings.TrimSpace("Consulta por WhatsApp " + summary.ConsultedAt)
+	}
+	if table == "patient_clinical_summaries" {
+		label = strings.TrimSpace("Resumen de historia clínica " + summary.Label)
 	}
 	if label == "" {
 		label = strings.TrimSpace("Registro " + summary.ID)

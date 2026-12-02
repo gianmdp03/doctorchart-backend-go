@@ -36,7 +36,7 @@ func TestExportSchemaCoverage(t *testing.T) {
 	tablePattern := regexp.MustCompile(`(?ms)^CREATE TABLE public\.(\w+) \(\r?\n(.*?)^\);`)
 	columnPattern := regexp.MustCompile(`(?m)^ +(\w+) +\w+`)
 	tables := make(map[string][]string)
-	for _, matches := range tablePattern.FindAllStringSubmatch(db.Schema, -1) {
+	for _, matches := range tablePattern.FindAllStringSubmatch(db.SchemaWithMigrations(), -1) {
 		table, definition := matches[1], matches[2]
 		for _, column := range columnPattern.FindAllStringSubmatch(definition, -1) {
 			switch column[1] {

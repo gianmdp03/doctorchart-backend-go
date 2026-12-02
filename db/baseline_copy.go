@@ -169,8 +169,16 @@ func copyBaseline(ctx context.Context, source, target pgx.Tx, sourceVersion int,
 	// booking snapshots, and the subsequent DDL validates all foreign keys.
 	const boundary = "CREATE TRIGGER bookings_context_readiness "
 	tablesDDL, remainingDDL, ok := strings.Cut(Schema, boundary)
-	if !ok || currentVersion != 20 {
+	if !ok {
 		return result, fmt.Errorf("copy requires the baseline 20 schema")
+	}
+	baseCatalog, err := catalogForVersionMajor(baselineVersion, destination.major)
+	if err != nil {
+		return result, err
+	}
+	targetChecksum, err := schemaChecksumForVersion(currentVersion)
+	if err != nil {
+		return result, err
 	}
 	if _, err := target.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS public"); err != nil {
 		return result, fmt.Errorf("prepare target schema: %w", err)
@@ -197,6 +205,12 @@ func copyBaseline(ctx context.Context, source, target pgx.Tx, sourceVersion int,
 	if _, err := target.Exec(ctx, boundary+remainingDDL); err != nil {
 		return BaselineCopyResult{}, fmt.Errorf("install and validate target constraints: %w", err)
 	}
+	if err := validateCatalog(ctx, target, baseCatalog); err != nil {
+		return BaselineCopyResult{}, err
+	}
+	if _, err := target.Exec(ctx, migration021); err != nil {
+		return BaselineCopyResult{}, fmt.Errorf("apply target migration 21: %w", err)
+	}
 	if err := validateCatalog(ctx, target, expected); err != nil {
 		return BaselineCopyResult{}, err
 	}
@@ -210,7 +224,7 @@ func copyBaseline(ctx context.Context, source, target pgx.Tx, sourceVersion int,
 		return BaselineCopyResult{}, fmt.Errorf("unsafe revision privileges on target")
 	}
 	if _, err := target.Exec(ctx, `INSERT INTO public.app_schema_state(id,backend,baseline_version,sql_sha256,catalog_sha256)
-		VALUES(1,$1,$2,$3,$4)`, Backend, currentVersion, digest(Schema), expected); err != nil {
+		VALUES(1,$1,$2,$3,$4)`, Backend, currentVersion, targetChecksum, expected); err != nil {
 		return BaselineCopyResult{}, fmt.Errorf("record target baseline: %w", err)
 	}
 	if beforeCommit != nil {

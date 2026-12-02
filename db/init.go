@@ -17,14 +17,34 @@ import (
 //go:embed schema.sql
 var Schema string
 
+//go:embed migrations/021_clinical_summaries.sql
+var migration021 string
+
+// SchemaWithMigrations returns the immutable baseline concatenated with all incremental migrations.
+func SchemaWithMigrations() string {
+	return Schema + "\n" + migration021
+}
+
 const Backend = "doctorchart"
 const LockNamespace = 17209
 const LockKey = 3
 const TemplateCatalogLockKey = 41001
-const currentVersion = 20
+const baselineVersion = 20
+const currentVersion = 21
 
 func digest(value string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(value, "\r\n", "\n"))))
+}
+
+func schemaChecksumForVersion(version int) (string, error) {
+	switch version {
+	case baselineVersion:
+		return digest(Schema), nil
+	case currentVersion:
+		return digest(Schema + "\n-- migration:021_clinical_summaries.sql\n" + migration021), nil
+	default:
+		return "", fmt.Errorf("unsupported schema version %d", version)
+	}
 }
 
 // Ensure initializes an empty database and verifies the installed baseline on restart.
@@ -59,14 +79,17 @@ func Ensure(ctx context.Context, pool *pgxpool.Pool, seed func(context.Context, 
 	if err != nil {
 		return err
 	}
-	checksum := digest(Schema)
+	checksum, err := schemaChecksumForVersion(currentVersion)
+	if err != nil {
+		return err
+	}
 
 	var marker bool
 	if err = tx.QueryRow(ctx, "SELECT to_regclass('public.app_schema_state') IS NOT NULL").Scan(&marker); err != nil {
 		return err
 	}
 	if marker {
-		if err = validateMarker(ctx, tx, checksum, expected); err != nil {
+		if err = ensureExistingOrMigrate(ctx, tx, major, checksum, expected); err != nil {
 			return err
 		}
 	} else {
@@ -82,6 +105,9 @@ func Ensure(ctx context.Context, pool *pgxpool.Pool, seed func(context.Context, 
 		}
 		if _, err = tx.Exec(ctx, Schema); err != nil {
 			return fmt.Errorf("create %s baseline: %w", Backend, err)
+		}
+		if _, err = tx.Exec(ctx, migration021); err != nil {
+			return fmt.Errorf("apply %s migration 21: %w", Backend, err)
 		}
 	}
 
@@ -110,6 +136,51 @@ func Ensure(ctx context.Context, pool *pgxpool.Pool, seed func(context.Context, 
 		return fmt.Errorf("commit %s baseline: %w", Backend, err)
 	}
 	return nil
+}
+
+func ensureExistingOrMigrate(ctx context.Context, tx pgx.Tx, major int, targetChecksum, targetCatalog string) error {
+	var count int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM public.app_schema_state").Scan(&count); err != nil {
+		return fmt.Errorf("invalid baseline metadata: %w", err)
+	}
+	if count != 1 {
+		return fmt.Errorf("%s invalid baseline metadata row count", Backend)
+	}
+	var backend, sqlHash, catalogHash string
+	var version int
+	if err := tx.QueryRow(ctx, "SELECT backend,baseline_version,sql_sha256,catalog_sha256 FROM public.app_schema_state WHERE id=1").Scan(&backend, &version, &sqlHash, &catalogHash); err != nil {
+		return fmt.Errorf("invalid baseline metadata: %w", err)
+	}
+	if backend != Backend {
+		return fmt.Errorf("%s incompatible baseline identity/version/checksum; requires an empty database or the consolidated baseline", Backend)
+	}
+	if version == currentVersion {
+		return validateMarkerVersion(ctx, tx, currentVersion, targetChecksum, targetCatalog)
+	}
+	if version == baselineVersion {
+		baseChecksum, err := schemaChecksumForVersion(baselineVersion)
+		if err != nil {
+			return err
+		}
+		baseCatalog, err := catalogForVersionMajor(baselineVersion, major)
+		if err != nil {
+			return err
+		}
+		if sqlHash != baseChecksum || catalogHash != baseCatalog {
+			return fmt.Errorf("%s incompatible baseline identity/version/checksum; requires an empty database or the consolidated baseline", Backend)
+		}
+		if err := validateCatalog(ctx, tx, baseCatalog); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, migration021); err != nil {
+			return fmt.Errorf("apply %s migration 21: %w", Backend, err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE public.app_schema_state SET baseline_version=$1,sql_sha256=$2,catalog_sha256=$3 WHERE id=1", currentVersion, targetChecksum, targetCatalog); err != nil {
+			return fmt.Errorf("update %s schema state: %w", Backend, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s incompatible baseline identity/version/checksum; requires an empty database or the consolidated baseline", Backend)
 }
 
 func validateMarker(ctx context.Context, tx pgx.Tx, checksum, expected string) error {

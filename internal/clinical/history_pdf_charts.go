@@ -74,25 +74,28 @@ func encounterGrowthChartsWithPreterm(refs *growth.References, preterm *growth.P
 	if includeDown {
 		charts = append(charts, downChartsForPatient(patient.BirthDate, sex, observations)...)
 	}
-	if preterm != nil {
-		perinatal, err := readPerinatalInfo(patient.Personal)
-		if err != nil {
-			return nil, err
-		}
-		if perinatal != nil && perinatal.IsPreterm() {
-			gaDays := perinatal.TotalDays()
-			pmaDays := gaDays + days
-			includePreterm := reference == "PRETERM"
-			if reference == "AUTO" && pmaDays >= growth.PretermMinPostDays && pmaDays <= growth.PretermMaxPostDays {
-				includePreterm = true
-			}
-			if includePreterm {
-				for _, chart := range preterm.PatientPretermCharts(sex, &gaDays, days, observations) {
-					if len(chart.Points) > 0 {
-						charts = append(charts, chart)
-					}
-				}
-			}
+	charts, err = appendPretermPDFCharts(charts, preterm, patient, sex, days, observations, reference)
+	if err != nil {
+		return nil, err
+	}
+	return charts, nil
+}
+
+func appendPretermPDFCharts(charts []growth.PatientChart, preterm *growth.PretermReferences, patient Patient, sex string, ageDays int, observations []growth.Observation, reference string) ([]growth.PatientChart, error) {
+	if preterm == nil || (reference != "AUTO" && reference != "PRETERM") {
+		return charts, nil
+	}
+	perinatal, err := readPerinatalInfo(patient.Personal)
+	if err != nil {
+		return nil, err
+	}
+	if perinatal == nil || !perinatal.IsPreterm() {
+		return charts, nil
+	}
+	gaDays := perinatal.TotalDays()
+	for _, chart := range preterm.PatientPretermCharts(sex, &gaDays, ageDays, observations) {
+		if len(chart.Points) > 0 {
+			charts = append(charts, chart)
 		}
 	}
 	return charts, nil
@@ -367,17 +370,32 @@ func renderVectorGrowthChart(pdf *fpdf.Fpdf, translate func(string) string, char
 		}
 	}
 
-	// The chart contains a single observation from the printed encounter.
-	pt := chart.Points[0]
-	inFrame := pt.X >= xMin && pt.X <= xMax && pt.Value >= yMin && pt.Value <= yMax
-	if inFrame {
-		cx, cy := toX(pt.X), toY(pt.Value)
-		pdf.SetFillColor(255, 255, 255)
+	// Connect consecutive measurements and highlight each observation point.
+	if len(chart.Points) > 1 {
 		pdf.SetDrawColor(29, 78, 216)
-		pdf.SetLineWidth(1.2)
-		pdf.Circle(cx, cy, 3.0, "FD")
-		pdf.SetFillColor(29, 78, 216)
-		pdf.Circle(cx, cy, 1.5, "F")
+		pdf.SetLineWidth(1.0)
+		for i := 1; i < len(chart.Points); i++ {
+			prev, curr := chart.Points[i-1], chart.Points[i]
+			if prev.X >= xMin && prev.X <= xMax && prev.Value >= yMin && prev.Value <= yMax &&
+				curr.X >= xMin && curr.X <= xMax && curr.Value >= yMin && curr.Value <= yMax {
+				pdf.Line(toX(prev.X), toY(prev.Value), toX(curr.X), toY(curr.Value))
+			}
+		}
+	}
+	var outOfRange int
+	for _, pt := range chart.Points {
+		inFrame := pt.X >= xMin && pt.X <= xMax && pt.Value >= yMin && pt.Value <= yMax
+		if inFrame {
+			cx, cy := toX(pt.X), toY(pt.Value)
+			pdf.SetFillColor(255, 255, 255)
+			pdf.SetDrawColor(29, 78, 216)
+			pdf.SetLineWidth(1.2)
+			pdf.Circle(cx, cy, 3.0, "FD")
+			pdf.SetFillColor(29, 78, 216)
+			pdf.Circle(cx, cy, 1.5, "F")
+		} else {
+			outOfRange++
+		}
 	}
 
 	// Axis captions
@@ -400,8 +418,12 @@ func renderVectorGrowthChart(pdf *fpdf.Fpdf, translate func(string) string, char
 	pdf.SetXY(left+8, top+cardHeight-30)
 	pdf.CellFormat(110, 10, translate(axisCaption(chart.Definition.Y)), "", 0, "L", false, 0, "")
 
-	value := fmt.Sprintf("Valor en la curva: %.2f %s · %s", pt.Value, chart.Definition.Y.Unit, pt.AgeFormatted)
-	if !inFrame {
+	lastPt := chart.Points[len(chart.Points)-1]
+	value := fmt.Sprintf("Valor en la curva: %.2f %s · %s", lastPt.Value, chart.Definition.Y.Unit, lastPt.AgeFormatted)
+	if len(chart.Points) > 1 {
+		value = fmt.Sprintf("%d mediciones · Último valor: %.2f %s · %s", len(chart.Points), lastPt.Value, chart.Definition.Y.Unit, lastPt.AgeFormatted)
+	}
+	if outOfRange > 0 {
 		value += " · Fuera del rango del gráfico"
 	}
 	pdf.SetXY(left+8, top+cardHeight-16)
