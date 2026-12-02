@@ -7,12 +7,22 @@ import (
 
 const heightMeasurementModeKey = "heightMeasurementMode"
 
+// DefaultHeightMeasurementMode records the age-appropriate measurement workflow
+// for new encounters when no explicit position was provided.
+func (e Evaluation) DefaultHeightMeasurementMode(ageDays int) {
+	if e.Projections["encounter.heightCm"] != nil && e.Values[heightMeasurementModeKey] == nil {
+		if ageDays >= 0 && ageDays <= 730 {
+			e.Values[heightMeasurementModeKey] = "RECUMBENT"
+		} else {
+			e.Values[heightMeasurementModeKey] = "STANDING"
+		}
+	}
+}
+
 // DefaultStandingHeight records the measurement workflow for new encounters.
 // Explicit positions from existing API clients take precedence.
 func (e Evaluation) DefaultStandingHeight() {
-	if e.Projections["encounter.heightCm"] != nil && e.Values[heightMeasurementModeKey] == nil {
-		e.Values[heightMeasurementModeKey] = "STANDING"
-	}
+	e.DefaultHeightMeasurementMode(731)
 }
 
 // NewEncounterForm prepares measurement metadata and makes legacy appointment
@@ -43,7 +53,7 @@ func NewEncounterForm(form map[string]any) map[string]any {
 			for j, rawField := range fields {
 				field := object(rawField)
 				key := text(field["key"])
-				if field["type"] == "NUMBER" && (key == "heightCm" || key == "height" || key == "encounter.heightCm") {
+				if field["type"] == "NUMBER" && encounterMeasurementTarget(key) == "encounter.heightCm" {
 					target, height = i, j
 					break
 				}

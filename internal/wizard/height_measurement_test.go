@@ -42,6 +42,16 @@ func TestHeightMeasurementModeFollowsHeight(t *testing.T) {
 	if err != nil || result.Values[heightMeasurementModeKey] != "STANDING" || result.Values["followUpDate"] != nil {
 		t.Fatalf("new encounter did not default to standing without an appointment: %+v, %v", result, err)
 	}
+	result, err = validator.Evaluate(linked, map[string]any{"heightCm": json.Number("72")}, nil)
+	result.DefaultHeightMeasurementMode(365)
+	if err != nil || result.Values[heightMeasurementModeKey] != "RECUMBENT" {
+		t.Fatalf("infant encounter <=730d did not default to RECUMBENT: %+v, %v", result, err)
+	}
+	result, err = validator.Evaluate(linked, map[string]any{"heightCm": json.Number("95")}, nil)
+	result.DefaultHeightMeasurementMode(731)
+	if err != nil || result.Values[heightMeasurementModeKey] != "STANDING" {
+		t.Fatalf("child encounter >730d did not default to STANDING: %+v, %v", result, err)
+	}
 	result, err = validator.Evaluate(linked, map[string]any{"weightKg": json.Number("20")}, nil)
 	result.DefaultStandingHeight()
 	if err != nil || result.Values[heightMeasurementModeKey] != nil {

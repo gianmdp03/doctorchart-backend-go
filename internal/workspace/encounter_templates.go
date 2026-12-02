@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -355,14 +356,41 @@ func (s *Store) ListEncounterTemplates(ctx context.Context, userID string) (Enco
 	return result, err
 }
 
+func contextSupportsGrowthCharts(w *workspace) bool {
+	if w == nil || !slices.Contains(w.Experience.Tabs, "GROWTH") {
+		return false
+	}
+	rawDef := w.Definition
+	if len(rawDef) == 0 {
+		rawDef = w.Draft
+	}
+	if len(rawDef) == 0 {
+		return false
+	}
+	definition, err := wizard.Decode(rawDef)
+	if err != nil || definition == nil {
+		return false
+	}
+	modules, _ := definition["modulesConfig"].(map[string]any)
+	return modules["GROWTH_CHARTS"] == true
+}
+
 func (s *Store) CreateEncounterTemplate(ctx context.Context, userID string, request map[string]any) (EncounterTemplate, error) {
 	var result EncounterTemplate
-	if err := api.Only(request, "specialtyContextId", "name", "baseTemplateId", "sourceTemplateId", "formDefinition"); err != nil {
+	if err := api.Only(request, "specialtyContextId", "name", "baseTemplateId", "sourceTemplateId", "formDefinition", "fromScratch"); err != nil {
 		return result, err
 	}
 	name, err := validateTemplateName(request)
 	if err != nil {
 		return result, err
+	}
+	fromScratch := false
+	if rawScratch, present := request["fromScratch"]; present && rawScratch != nil {
+		parsed, ok := rawScratch.(bool)
+		if !ok {
+			return result, api.Invalid("El parámetro fromScratch debe ser booleano.")
+		}
+		fromScratch = parsed
 	}
 	var baseTemplateID *int64
 	for _, key := range []string{"baseTemplateId", "sourceTemplateId"} {
@@ -375,28 +403,25 @@ func (s *Store) CreateEncounterTemplate(ctx context.Context, userID string, requ
 			break
 		}
 	}
-	var normalizedRaw json.RawMessage
+	if fromScratch && baseTemplateID != nil {
+		return result, api.Invalid("No podés combinar una plantilla base con la creación desde cero.")
+	}
+	var providedForm map[string]any
 	if rawForm, hasForm := request["formDefinition"]; hasForm && rawForm != nil {
 		formDef, err := api.Object(request, "formDefinition")
 		if err != nil {
 			return result, err
 		}
-		var normalizedMap map[string]any
-		normalizedMap, normalizedRaw, err = normalizeEncounterFormMap(formDef)
-		if err != nil {
-			return result, err
-		}
-		if err := s.validator.ValidateEncounterForm(normalizedMap); err != nil {
-			return result, err
-		}
-	} else if baseTemplateID == nil {
-		return result, api.Invalid("Indicá una plantilla base o una definición de historia clínica.")
+		providedForm = formDef
+	} else if baseTemplateID == nil && !fromScratch {
+		return result, api.Invalid("Indicá una plantilla base, una definición de historia clínica o creala desde cero.")
 	}
 
 	err = s.withLockedWorkspace(ctx, userID, request, true, func(ctx context.Context, tx pgx.Tx, w *workspace) error {
+		supportsGrowth := contextSupportsGrowthCharts(w)
+		var baseFormRaw json.RawMessage
 		if baseTemplateID != nil {
 			var archived *time.Time
-			var baseFormRaw json.RawMessage
 			err := tx.QueryRow(ctx, `SELECT archived_at,form_definition FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3`, *baseTemplateID, w.ContextID, w.ID).Scan(&archived, &baseFormRaw)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "La plantilla base no está disponible.")
@@ -407,13 +432,47 @@ func (s *Store) CreateEncounterTemplate(ctx context.Context, userID string, requ
 			if archived != nil {
 				return api.Failure(409, "ENCOUNTER_TEMPLATE_ARCHIVED", "La plantilla base está archivada y no se puede utilizar.")
 			}
-			if len(normalizedRaw) == 0 {
-				var err error
-				normalizedRaw, err = normalizeEncounterFormRaw(baseFormRaw)
-				if err != nil {
-					return err
-				}
+		}
+		var normalizedRaw json.RawMessage
+		if providedForm != nil {
+			formToUse := providedForm
+			if supportsGrowth {
+				formToUse = wizard.EnsureEncounterGrowthFields(formToUse, false)
 			}
+			normalizedMap, raw, err := normalizeEncounterFormMap(formToUse)
+			if err != nil {
+				return err
+			}
+			if err := s.validator.ValidateEncounterForm(normalizedMap); err != nil {
+				return err
+			}
+			normalizedRaw = raw
+		} else if fromScratch {
+			blankForm := wizard.BuildBlankEncounterForm(supportsGrowth)
+			normalizedMap, raw, err := normalizeEncounterFormMap(blankForm)
+			if err != nil {
+				return err
+			}
+			if err := s.validator.ValidateEncounterForm(normalizedMap); err != nil {
+				return err
+			}
+			normalizedRaw = raw
+		} else if baseTemplateID != nil {
+			baseMap, err := wizard.Decode(baseFormRaw)
+			if err != nil {
+				return err
+			}
+			if supportsGrowth {
+				baseMap = wizard.EnsureEncounterGrowthFields(baseMap, false)
+			}
+			normalizedMap, raw, err := normalizeEncounterFormMap(baseMap)
+			if err != nil {
+				return err
+			}
+			if err := s.validator.ValidateEncounterForm(normalizedMap); err != nil {
+				return err
+			}
+			normalizedRaw = raw
 		}
 		var nextOrder int
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(display_order), -1) + 1 FROM doctor_encounter_templates WHERE specialty_context_id=$1`, w.ContextID).Scan(&nextOrder); err != nil {

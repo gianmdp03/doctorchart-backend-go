@@ -359,9 +359,29 @@ func (v *Validator) evaluate(form, values, context, previous map[string]any) (Ev
 }
 
 var encounterMeasurementTargets = map[string]string{
-	"weightKg": "encounter.weightKg", "weight": "encounter.weightKg", "Peso": "encounter.weightKg", "peso": "encounter.weightKg", "pesoKg": "encounter.weightKg", "Peso_kg": "encounter.weightKg", "peso_kg": "encounter.weightKg",
-	"heightCm": "encounter.heightCm", "height": "encounter.heightCm", "Talla": "encounter.heightCm", "talla": "encounter.heightCm", "tallaCm": "encounter.heightCm", "Talla_cm": "encounter.heightCm", "Longitud": "encounter.heightCm", "longitud": "encounter.heightCm", "longitudCm": "encounter.heightCm", "Longitud_cm": "encounter.heightCm", "Longitud_talla": "encounter.heightCm", "longitud_talla": "encounter.heightCm",
-	"headCircumferenceCm": "encounter.headCircumferenceCm", "headCircumference": "encounter.headCircumferenceCm", "Perimetro_cefalico": "encounter.headCircumferenceCm", "perimetro_cefalico": "encounter.headCircumferenceCm", "perimetroCefalico": "encounter.headCircumferenceCm", "PerimetroCefalico": "encounter.headCircumferenceCm",
+	"weightkg": "encounter.weightKg", "weight": "encounter.weightKg", "peso": "encounter.weightKg", "pesokg": "encounter.weightKg", "peso_kg": "encounter.weightKg", "peso_actual": "encounter.weightKg", "peso_corporal": "encounter.weightKg",
+	"heightcm": "encounter.heightCm", "height": "encounter.heightCm", "talla": "encounter.heightCm", "tallacm": "encounter.heightCm", "talla_cm": "encounter.heightCm", "longitud": "encounter.heightCm", "longitudcm": "encounter.heightCm", "longitud_cm": "encounter.heightCm", "longitud_talla": "encounter.heightCm", "longitud_talla_cm": "encounter.heightCm", "talla_longitud": "encounter.heightCm", "talla_longitud_cm": "encounter.heightCm", "estatura": "encounter.heightCm", "estaturacm": "encounter.heightCm", "estatura_cm": "encounter.heightCm", "altura": "encounter.heightCm", "alturacm": "encounter.heightCm", "altura_cm": "encounter.heightCm",
+	"headcircumferencecm": "encounter.headCircumferenceCm", "headcircumference": "encounter.headCircumferenceCm", "perimetro_cefalico": "encounter.headCircumferenceCm", "perimetro_cefalico_cm": "encounter.headCircumferenceCm", "perimetrocefalico": "encounter.headCircumferenceCm", "perimetrocefalicocm": "encounter.headCircumferenceCm", "perimetro_craneal": "encounter.headCircumferenceCm", "pc": "encounter.headCircumferenceCm", "pc_cm": "encounter.headCircumferenceCm",
+}
+
+func normalizeMeasurementKey(key string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(key))
+	for strings.Contains(trimmed, "__") {
+		trimmed = strings.ReplaceAll(trimmed, "__", "_")
+	}
+	return strings.Trim(trimmed, "_")
+}
+
+func encounterMeasurementTarget(key string) string {
+	switch key {
+	case "encounter.weightKg", "weightKg":
+		return "encounter.weightKg"
+	case "encounter.heightCm", "heightCm":
+		return "encounter.heightCm"
+	case "encounter.headCircumferenceCm", "headCircumferenceCm":
+		return "encounter.headCircumferenceCm"
+	}
+	return encounterMeasurementTargets[normalizeMeasurementKey(key)]
 }
 
 func projectValue(key string, value any, projections map[string]any) {
@@ -450,7 +470,7 @@ func projectValue(key string, value any, projections map[string]any) {
 	case "birthHeadCircumferenceCm":
 		target = "patient.birthMeasurements.headCircumferenceCm"
 	default:
-		target = encounterMeasurementTargets[key]
+		target = encounterMeasurementTarget(key)
 	}
 	if target != "" {
 		projections[target] = value
@@ -458,14 +478,10 @@ func projectValue(key string, value any, projections map[string]any) {
 }
 
 func encounterMeasurementField(key string) bool {
-	if _, ok := encounterMeasurementTargets[key]; ok {
+	if encounterMeasurementTarget(key) != "" {
 		return true
 	}
-	switch key {
-	case "measure", "encounter.weightKg", "encounter.heightCm", "encounter.headCircumferenceCm":
-		return true
-	}
-	return false
+	return key == "measure"
 }
 
 func perinatalWeeksField(key string) bool {

@@ -318,7 +318,13 @@ func (s *Service) CreateEncounter(ctx context.Context, identity api.Identity, re
 		if err != nil {
 			return err
 		}
-		evaluation.DefaultStandingHeight()
+		ageDays := -1
+		if birth, birthErr := time.Parse("2006-01-02", p.BirthDate); birthErr == nil {
+			if encDay, dayErr := time.Parse("2006-01-02", date.In(s.viewZone(ctx)).Format("2006-01-02")); dayErr == nil && !encDay.Before(birth) {
+				ageDays = int(encDay.Sub(birth).Hours() / 24)
+			}
+		}
+		evaluation.DefaultHeightMeasurementMode(ageDays)
 		e := Encounter{EncounterSummary: EncounterSummary{ContextID: p.ContextID, PatientID: p.ID, PatientName: p.FullName, Date: date.Format(time.RFC3339Nano), SpecialtyID: setup.Specialty.ID, Specialty: setup.Specialty, Type: kind, Prescriptions: json.RawMessage("[]"), WorkspaceVersion: setup.Version}, Secondary: json.RawMessage("[]"), Orders: json.RawMessage("[]"), instant: date}
 		if resolved != nil {
 			idCopy := resolved.ID

@@ -229,4 +229,50 @@ func TestEncounterTemplatesLifecycleIsolationAndLazyBackfill(t *testing.T) {
 	if recReset.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for ROLE_STAFF on reset-to-defaults, got %d (%s)", recReset.Code, recReset.Body.String())
 	}
+
+	// 8. Creating from scratch in pediatrics includes default growth fields; cloning stripped template restores weightKg + heightCm.
+	blankPed, err := store.CreateEncounterTemplate(ctxPed, "doctor-a", map[string]any{
+		"name":        "Control desde cero",
+		"fromScratch": true,
+	})
+	if err != nil {
+		t.Fatalf("pediatrics fromScratch failed: %v", err)
+	}
+	for _, key := range []string{`"weightKg"`, `"heightCm"`, `"headCircumferenceCm"`} {
+		if !strings.Contains(string(blankPed.FormDefinition), key) {
+			t.Fatalf("expected %s in blank pediatric template: %s", key, blankPed.FormDefinition)
+		}
+	}
+
+	// Remove measurements from a copy, save it, then clone it — the clone must regain weightKg & heightCm.
+	stripped, err := store.UpdateEncounterTemplate(ctxPed, "doctor-a", editedNewborn.ID, map[string]any{
+		"expectedVersion": json.Number(fmt.Sprint(resetNewborn.Version)),
+		"name":            "Sin antropometría",
+		"formDefinition":  newbornForm,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clonedFromStripped, err := store.CreateEncounterTemplate(ctxPed, "doctor-a", map[string]any{
+		"name":             "Clon con curvas restauradas",
+		"sourceTemplateId": json.Number(fmt.Sprint(stripped.ID)),
+	})
+	if err != nil {
+		t.Fatalf("clone from stripped failed: %v", err)
+	}
+	if !strings.Contains(string(clonedFromStripped.FormDefinition), `"weightKg"`) || !strings.Contains(string(clonedFromStripped.FormDefinition), `"heightCm"`) {
+		t.Fatalf("expected cloned pediatric template to restore weightKg and heightCm: %s", clonedFromStripped.FormDefinition)
+	}
+
+	// General medicine (GROWTH_CHARTS: false) fromScratch does NOT inject pediatric anthropometry.
+	blankGen, err := store.CreateEncounterTemplate(ctxGen, "doctor-a", map[string]any{
+		"name":        "General desde cero",
+		"fromScratch": true,
+	})
+	if err != nil {
+		t.Fatalf("general_medicine fromScratch failed: %v", err)
+	}
+	if strings.Contains(string(blankGen.FormDefinition), `"weightKg"`) {
+		t.Fatalf("did not expect pediatric weightKg in general_medicine blank template: %s", blankGen.FormDefinition)
+	}
 }
