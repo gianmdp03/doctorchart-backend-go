@@ -165,4 +165,68 @@ func TestEncounterTemplatesLifecycleIsolationAndLazyBackfill(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for ROLE_STAFF, got %d (%s)", rec.Code, rec.Body.String())
 	}
+
+	// 7. Reset default template restores deleted fields and original name; custom template rejects reset.
+	var newbornTplID int64
+	var newbornVersion int64
+	var newbornForm map[string]any
+	for _, tpl := range imported.Templates {
+		if tpl.SourceDefaultCode != nil && *tpl.SourceDefaultCode == "pediatrics_newborn" {
+			newbornTplID = tpl.ID
+			newbornVersion = tpl.Version
+			if err := json.Unmarshal(tpl.FormDefinition, &newbornForm); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if newbornTplID == 0 {
+		t.Fatal("missing pediatrics_newborn default template")
+	}
+	editedCategories := newbornForm["categories"].([]any)
+	for i, rawCat := range editedCategories {
+		cat := rawCat.(map[string]any)
+		if cat["key"] == "measurements" {
+			cat["enabled"] = false
+			cat["fields"] = []any{}
+			editedCategories[i] = cat
+		}
+	}
+	editedNewborn, err := store.UpdateEncounterTemplate(ctxPed, "doctor-a", newbornTplID, map[string]any{
+		"expectedVersion": json.Number(fmt.Sprint(newbornVersion)),
+		"name":            "Recién nacidos sin antropometría",
+		"formDefinition":  newbornForm,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ResetEncounterTemplateToDefault(ctxPed, "doctor-a", newbornTplID, map[string]any{
+		"expectedVersion": json.Number(fmt.Sprint(newbornVersion)),
+	}); err == nil {
+		t.Fatal("expected stale version conflict on reset")
+	}
+	resetNewborn, err := store.ResetEncounterTemplateToDefault(ctxPed, "doctor-a", newbornTplID, map[string]any{
+		"expectedVersion": json.Number(fmt.Sprint(editedNewborn.Version)),
+	})
+	if err != nil {
+		t.Fatalf("reset default template failed: %v", err)
+	}
+	if resetNewborn.Name != "Recién nacidos" || !strings.Contains(string(resetNewborn.FormDefinition), `"weightKg"`) {
+		t.Fatalf("reset did not restore default template: name=%s form=%s", resetNewborn.Name, resetNewborn.FormDefinition)
+	}
+	if _, err := store.ResetEncounterTemplateToDefault(ctxPed, "doctor-a", updatedCopy.ID, map[string]any{
+		"expectedVersion": json.Number(fmt.Sprint(updatedCopy.Version)),
+	}); err == nil {
+		t.Fatal("expected error resetting custom template without sourceDefaultCode")
+	}
+
+	reqReset := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/doctorchart/workspace/encounter-templates/%d/reset-to-defaults?specialtyContextId=%d", newbornTplID, setupPed.ContextID), strings.NewReader(`{"expectedVersion":0}`))
+	reqReset.Header.Set("X-Gateway-Secret", "tpl-fixture")
+	reqReset.Header.Set("X-User-Id", "staff-1")
+	reqReset.Header.Set("X-User-Role", "ROLE_STAFF")
+	recReset := httptest.NewRecorder()
+	handler.ServeHTTP(recReset, reqReset)
+	if recReset.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for ROLE_STAFF on reset-to-defaults, got %d (%s)", recReset.Code, recReset.Body.String())
+	}
 }

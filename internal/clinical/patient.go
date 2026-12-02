@@ -31,6 +31,7 @@ type Service struct {
 	rules       *billing.Rules
 	zone        *time.Location
 	growth      *growth.References
+	preterm     *growth.PretermReferences
 	calculators map[string]calculatorMetadata
 	files       *storage.Store
 	exports     chan struct{}
@@ -40,6 +41,10 @@ type Service struct {
 
 func New(pool *pgxpool.Pool, workspaces *workspace.Store, forms *wizard.Validator, rules *billing.Rules, files *storage.Store) (*Service, error) {
 	zone, err := time.LoadLocation("America/Argentina/Buenos_Aires")
+	if err != nil {
+		return nil, err
+	}
+	preterm, err := growth.LoadPreterm()
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +63,7 @@ func New(pool *pgxpool.Pool, workspaces *workspace.Store, forms *wizard.Validato
 		rules:       rules,
 		zone:        zone,
 		growth:      growth,
+		preterm:     preterm,
 		calculators: calculators,
 		files:       files,
 		exports:     make(chan struct{}, 2),
@@ -120,7 +126,7 @@ func normalizePatientHistory(p *Patient) error {
 	}{
 		{&p.Insurance, []string{"providerName", "planName", "affiliateNumber"}},
 		{&p.Guardian, []string{"fatherFullName", "motherFullName", "siblingsCount", "primaryGuardian", "primaryContactPhone", "hasSiblings", "siblingOrder", "livingArrangement"}},
-		{&p.Personal, []string{"chronicOrPreviousDiseases", "hospitalizationsOrSurgeries", "allergies", "habitualMedication", "birthMeasurements", "clinicalProfile", "clinicalHistoryDates"}},
+		{&p.Personal, []string{"chronicOrPreviousDiseases", "hospitalizationsOrSurgeries", "allergies", "habitualMedication", "birthMeasurements", "perinatalInfo", "clinicalProfile", "clinicalHistoryDates"}},
 		{&p.Family, []string{"paternalDiseases", "maternalDiseases", "siblingDiseases"}},
 	} {
 		if len(*field.raw) == 0 || string(*field.raw) == "null" {
@@ -148,6 +154,19 @@ func normalizePatientHistory(p *Patient) error {
 				}
 			}
 			value["birthMeasurements"] = measurements
+		}
+		if field.raw == &p.Personal && value["perinatalInfo"] != nil {
+			perinatal, ok := value["perinatalInfo"].(map[string]any)
+			if !ok {
+				return fmt.Errorf("invalid perinatal info record")
+			}
+			sanitized := map[string]any{}
+			for _, key := range []string{"gestationalAgeWeeks", "gestationalAgeDays"} {
+				if v := perinatal[key]; v != nil {
+					sanitized[key] = v
+				}
+			}
+			value["perinatalInfo"] = sanitized
 		}
 		*field.raw, err = json.Marshal(value)
 		if err != nil {
@@ -617,6 +636,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	s.handle(mux, "GET /api/doctorchart/workspace/clinical-access", s.readClinicalAccess)
 	s.revisionRoutes(mux)
 	s.summaryRoutes(mux)
+	s.perinatalRoutes(mux)
 	s.handle(mux, "POST /api/doctorchart/patients", func(w http.ResponseWriter, r *http.Request) {
 		request, err := api.Decode(w, r)
 		if err != nil {

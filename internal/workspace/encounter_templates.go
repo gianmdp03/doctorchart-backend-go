@@ -647,6 +647,132 @@ func (s *Store) SelectEncounterTemplate(ctx context.Context, userID string, id i
 	return result, err
 }
 
+func (s *Store) ResetEncounterTemplateToDefault(ctx context.Context, userID string, id int64, request map[string]any) (EncounterTemplate, error) {
+	var result EncounterTemplate
+	var scopeErr error
+	ctx, scopeErr = contextRequest(ctx, request)
+	if scopeErr != nil {
+		return result, scopeErr
+	}
+	if err := api.Only(request, "specialtyContextId", "expectedVersion"); err != nil {
+		return result, err
+	}
+	expected, err := api.Version(request, false)
+	if err != nil {
+		return result, err
+	}
+
+	err = s.transaction(ctx, false, func(tx pgx.Tx) error {
+		w, err := readWorkspace(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if err := requireWorkspace(w); err != nil {
+			return err
+		}
+		if err := authorizeContext(w, request); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT id FROM doctor_workspaces WHERE id=$1 AND user_id=$2 FOR UPDATE`, w.ID, userID); err != nil {
+			return err
+		}
+		current, err := scanEncounterTemplate(tx.QueryRow(ctx, `SELECT `+encounterTemplateColumns+` FROM doctor_encounter_templates WHERE id=$1 AND specialty_context_id=$2 AND workspace_id=$3 FOR UPDATE`, id, w.ContextID, w.ID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return api.Failure(404, "ENCOUNTER_TEMPLATE_NOT_FOUND", "No se encontró la plantilla de historia clínica.")
+		}
+		if err != nil {
+			return err
+		}
+		if current.ArchivedAt != nil {
+			return api.Failure(409, "ENCOUNTER_TEMPLATE_ARCHIVED", "La plantilla está archivada. Restaurala antes de restablecerla.")
+		}
+		if err := version(current.Version, expected, workspaceConflict); err != nil {
+			return err
+		}
+		if current.SourceDefaultCode == nil || strings.TrimSpace(*current.SourceDefaultCode) == "" {
+			return api.Failure(409, "ENCOUNTER_TEMPLATE_NO_DEFAULT", "Esta plantilla fue creada manualmente y no tiene valores predeterminados de fábrica.")
+		}
+
+		defaultCode := strings.TrimSpace(*current.SourceDefaultCode)
+		var defaultName string
+		var rawDefaultForm json.RawMessage
+		if defaultCode == "default" {
+			d, err := defaultWizard(ctx, tx, w.Specialty.ID)
+			if err != nil {
+				return err
+			}
+			defMap, err := wizard.Decode(d.Published)
+			if err != nil {
+				return err
+			}
+			encForm, ok := defMap["encounterForm"].(map[string]any)
+			if !ok {
+				return api.Failure(409, "ENCOUNTER_TEMPLATE_NO_DEFAULT", "La especialidad no tiene una plantilla predeterminada disponible.")
+			}
+			rawDefaultForm, err = json.Marshal(encForm)
+			if err != nil {
+				return err
+			}
+			defaultName = "Historia clínica general"
+		} else {
+			err := tx.QueryRow(ctx, `SELECT name,form_definition FROM specialty_encounter_template_defaults WHERE specialty_id=$1 AND code=$2 AND active=true`, w.Specialty.ID, defaultCode).Scan(&defaultName, &rawDefaultForm)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return api.Failure(409, "ENCOUNTER_TEMPLATE_NO_DEFAULT", "No se encontró una definición predeterminada activa para esta plantilla.")
+			}
+			if err != nil {
+				return err
+			}
+		}
+
+		normalizedRaw, err := normalizeEncounterFormRaw(rawDefaultForm)
+		if err != nil {
+			return err
+		}
+		normalizedMap, err := wizard.Decode(normalizedRaw)
+		if err != nil {
+			return err
+		}
+		if err := s.validator.ValidateEncounterForm(normalizedMap); err != nil {
+			return err
+		}
+
+		activeNames := map[string]bool{}
+		nameRows, err := tx.Query(ctx, `SELECT name FROM doctor_encounter_templates WHERE specialty_context_id=$1 AND archived_at IS NULL AND id<>$2`, w.ContextID, id)
+		if err != nil {
+			return err
+		}
+		for nameRows.Next() {
+			var existingName string
+			if err := nameRows.Scan(&existingName); err != nil {
+				nameRows.Close()
+				return err
+			}
+			activeNames[strings.ToLower(strings.TrimSpace(existingName))] = true
+		}
+		if err := nameRows.Err(); err != nil {
+			nameRows.Close()
+			return err
+		}
+		nameRows.Close()
+
+		targetName := defaultName
+		if activeNames[strings.ToLower(strings.TrimSpace(targetName))] {
+			targetName = current.Name
+		}
+
+		result, err = scanEncounterTemplate(tx.QueryRow(ctx, `UPDATE doctor_encounter_templates
+			SET name=$3,form_definition=$4,version=version+1,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond')
+			WHERE id=$1 AND specialty_context_id=$2 AND version=$5
+			RETURNING `+encounterTemplateColumns,
+			id, w.ContextID, targetName, normalizedRaw, *expected))
+		if isUniqueViolation(err) {
+			return api.Failure(409, "TEMPLATE_NAME_EXISTS", "Ya existe una plantilla activa con ese nombre en esta especialidad.")
+		}
+		return err
+	})
+	return result, err
+}
+
 func (s *Store) ImportDefaultEncounterTemplates(ctx context.Context, userID string, request map[string]any) (EncounterTemplatesResponse, error) {
 	var result EncounterTemplatesResponse
 	var scopeErr error

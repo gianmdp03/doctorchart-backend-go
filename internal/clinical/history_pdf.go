@@ -119,7 +119,7 @@ func (s *Service) ClinicalHistoryPDF(ctx context.Context, identity api.Identity,
 	switch growthRef {
 	case "", "AUTO":
 		growthRef = "AUTO"
-	case "OMS", "DOWN", "BOTH":
+	case "OMS", "DOWN", "BOTH", "PRETERM":
 	default:
 		return nil, "", api.Invalid("La referencia de curvas de crecimiento no es válida.")
 	}
@@ -169,7 +169,7 @@ func (s *Service) ClinicalHistoryPDF(ctx context.Context, identity api.Identity,
 				return err
 			}
 		}
-		data.Charts, err = encounterGrowthCharts(s.growth, patient, enc, data.Zone, growthRef)
+		data.Charts, err = encounterGrowthChartsWithPreterm(s.growth, s.preterm, patient, enc, data.Zone, growthRef)
 		return err
 	})
 	if err != nil {

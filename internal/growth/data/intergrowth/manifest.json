@@ -1,0 +1,62 @@
+{
+  "nbs_weight_boys": {
+    "url": "https://raw.githubusercontent.com/ropensci/gigs/main/data-raw/tables/ig_nbs/Newborn%20standards%20parameters%20(BW).xlsx",
+    "paper": "Villar et al. Lancet 2014;384:857-68",
+    "originalFile": "internal/growth/data/intergrowth/originals/newborn_bw_params.xlsx",
+    "originalSha256": "130022d4b76133050cc366eea9c57810b2236fb543a338f1dbc1036865fd04db",
+    "normalizedSha256": "309636cabcfab55c72c2430f916d3c2e7e3965d9af98d90be9f6380a95cda1ee",
+    "rows": 70,
+    "gaDaysMin": 231,
+    "gaDaysMax": 300
+  },
+  "nbs_weight_girls": {
+    "url": "https://raw.githubusercontent.com/ropensci/gigs/main/data-raw/tables/ig_nbs/Newborn%20standards%20parameters%20(BW).xlsx",
+    "paper": "Villar et al. Lancet 2014;384:857-68",
+    "originalFile": "internal/growth/data/intergrowth/originals/newborn_bw_params.xlsx",
+    "originalSha256": "130022d4b76133050cc366eea9c57810b2236fb543a338f1dbc1036865fd04db",
+    "normalizedSha256": "c37e29fa020bff9a876144315cbc42735f085cff590c9c0d529335182301922c",
+    "rows": 70,
+    "gaDaysMin": 231,
+    "gaDaysMax": 300
+  },
+  "nbs_length_boys": {
+    "url": "https://raw.githubusercontent.com/ropensci/gigs/main/data-raw/tables/ig_nbs/Newborn%20standards%20parameters%20(BL).xlsx",
+    "paper": "Villar et al. Lancet 2014;384:857-68",
+    "originalFile": "internal/growth/data/intergrowth/originals/newborn_bl_params.xlsx",
+    "originalSha256": "83ecd45101aa1821e27ebf274bd07c312c5de954ed18b2a071eb96ad1ff7322e",
+    "normalizedSha256": "3e32bc682341d0c0b0164325e28382852ddf643a4f8f1c7fc09757a43220f324",
+    "rows": 70,
+    "gaDaysMin": 231,
+    "gaDaysMax": 300
+  },
+  "nbs_length_girls": {
+    "url": "https://raw.githubusercontent.com/ropensci/gigs/main/data-raw/tables/ig_nbs/Newborn%20standards%20parameters%20(BL).xlsx",
+    "paper": "Villar et al. Lancet 2014;384:857-68",
+    "originalFile": "internal/growth/data/intergrowth/originals/newborn_bl_params.xlsx",
+    "originalSha256": "83ecd45101aa1821e27ebf274bd07c312c5de954ed18b2a071eb96ad1ff7322e",
+    "normalizedSha256": "31a58d138887879a8e4208f684f9f0ca5e0548bb9c6bbc1066d52dbb9509e95f",
+    "rows": 70,
+    "gaDaysMin": 231,
+    "gaDaysMax": 300
+  },
+  "nbs_head_boys": {
+    "url": "https://raw.githubusercontent.com/ropensci/gigs/main/data-raw/tables/ig_nbs/Newborn%20standards%20parameters%20(HC).xlsx",
+    "paper": "Villar et al. Lancet 2014;384:857-68",
+    "originalFile": "internal/growth/data/intergrowth/originals/newborn_hc_params.xlsx",
+    "originalSha256": "3fd6ef8cb5a9295fc64fda84dcbca7bcb987d758d7a52cee7a3483fa10d6aaca",
+    "normalizedSha256": "f973b0293096049ee697e5e9ac4acee13cc7a460a910d4bcf7f805a59358097f",
+    "rows": 70,
+    "gaDaysMin": 231,
+    "gaDaysMax": 300
+  },
+  "nbs_head_girls": {
+    "url": "https://raw.githubusercontent.com/ropensci/gigs/main/data-raw/tables/ig_nbs/Newborn%20standards%20parameters%20(HC).xlsx",
+    "paper": "Villar et al. Lancet 2014;384:857-68",
+    "originalFile": "internal/growth/data/intergrowth/originals/newborn_hc_params.xlsx",
+    "originalSha256": "3fd6ef8cb5a9295fc64fda84dcbca7bcb987d758d7a52cee7a3483fa10d6aaca",
+    "normalizedSha256": "43432065bbf1f1dae8720310b598271ad89657532cdd60aa78c1f5563b8ea296",
+    "rows": 70,
+    "gaDaysMin": 231,
+    "gaDaysMax": 300
+  }
+}

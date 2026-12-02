@@ -215,6 +215,12 @@
                   "required": false
                 },
                 {
+                  "key": "insuranceMemberNumber",
+                  "type": "TEXT",
+                  "label": "Nº de afiliado",
+                  "required": false
+                },
+                {
                   "key": "address",
                   "type": "TEXT",
                   "label": "Dirección",
@@ -335,6 +341,291 @@
               ]
             },
             {
+              "key": "perinatal_history",
+              "title": "ANTECEDENTES PERINATOLÓGICOS",
+              "enabled": true,
+              "fields": [
+                {
+                  "key": "gestationalAgeWeeks",
+                  "type": "NUMBER",
+                  "unit": "sem",
+                  "label": "Edad gestacional (EG)",
+                  "minimum": 0,
+                  "required": false
+                },
+                {
+                  "key": "birthWeightGrams",
+                  "type": "NUMBER",
+                  "unit": "g",
+                  "label": "Peso al nacer",
+                  "minimum": 0,
+                  "required": false
+                },
+                {
+                  "key": "deliveryType",
+                  "type": "SELECT",
+                  "label": "Tipo de parto",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Parto vaginal",
+                      "value": "Parto vaginal"
+                    },
+                    {
+                      "label": "Cesárea",
+                      "value": "Cesárea"
+                    },
+                    {
+                      "label": "Instrumental",
+                      "value": "Instrumental"
+                    }
+                  ]
+                },
+                {
+                  "key": "presentation",
+                  "type": "SELECT",
+                  "label": "Presentación",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Cefálica",
+                      "value": "Cefálica"
+                    },
+                    {
+                      "label": "Podálica",
+                      "value": "Podálica"
+                    },
+                    {
+                      "label": "Transversa",
+                      "value": "Transversa"
+                    },
+                    {
+                      "label": "Otra",
+                      "value": "Otra"
+                    }
+                  ]
+                },
+                {
+                  "key": "apgarScore",
+                  "type": "TEXT",
+                  "label": "Apgar",
+                  "required": false,
+                  "placeholder": "Ej.: 9/10"
+                },
+                {
+                  "key": "maternalBloodGroup",
+                  "type": "SELECT",
+                  "label": "Grupo y factor materno",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "A+",
+                      "value": "A+"
+                    },
+                    {
+                      "label": "A-",
+                      "value": "A-"
+                    },
+                    {
+                      "label": "B+",
+                      "value": "B+"
+                    },
+                    {
+                      "label": "B-",
+                      "value": "B-"
+                    },
+                    {
+                      "label": "AB+",
+                      "value": "AB+"
+                    },
+                    {
+                      "label": "AB-",
+                      "value": "AB-"
+                    },
+                    {
+                      "label": "0+",
+                      "value": "0+"
+                    },
+                    {
+                      "label": "0-",
+                      "value": "0-"
+                    }
+                  ]
+                },
+                {
+                  "key": "newbornBloodGroup",
+                  "type": "SELECT",
+                  "label": "Grupo y factor del recién nacido",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "A+",
+                      "value": "A+"
+                    },
+                    {
+                      "label": "A-",
+                      "value": "A-"
+                    },
+                    {
+                      "label": "B+",
+                      "value": "B+"
+                    },
+                    {
+                      "label": "B-",
+                      "value": "B-"
+                    },
+                    {
+                      "label": "AB+",
+                      "value": "AB+"
+                    },
+                    {
+                      "label": "AB-",
+                      "value": "AB-"
+                    },
+                    {
+                      "label": "0+",
+                      "value": "0+"
+                    },
+                    {
+                      "label": "0-",
+                      "value": "0-"
+                    }
+                  ]
+                },
+                {
+                  "key": "resuscitationRequired",
+                  "type": "BOOLEAN",
+                  "label": "¿Requirió reanimación?",
+                  "required": false
+                },
+                {
+                  "key": "resuscitationNotes",
+                  "type": "TEXTAREA",
+                  "label": "Detalle de reanimación",
+                  "required": false,
+                  "visibleWhen": {
+                    "equals": true,
+                    "fieldKey": "resuscitationRequired"
+                  }
+                },
+                {
+                  "key": "pregnancyPathology",
+                  "type": "TEXTAREA",
+                  "label": "Patología del embarazo / observaciones perinatales",
+                  "required": false
+                }
+              ]
+            },
+            {
+              "key": "neonatal_screenings",
+              "title": "PESQUISAS NEONATALES",
+              "enabled": true,
+              "fields": [
+                {
+                  "key": "metabolicScreening",
+                  "type": "SELECT",
+                  "label": "Errores congénitos del metabolismo (FEI)",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Normal",
+                      "value": "Normal"
+                    },
+                    {
+                      "label": "Alterado",
+                      "value": "Alterado"
+                    },
+                    {
+                      "label": "No realizado",
+                      "value": "No realizado"
+                    }
+                  ]
+                },
+                {
+                  "key": "fundusExam",
+                  "type": "SELECT",
+                  "label": "Fondo de ojo (FO)",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Normal",
+                      "value": "Normal"
+                    },
+                    {
+                      "label": "Alterado",
+                      "value": "Alterado"
+                    },
+                    {
+                      "label": "No realizado",
+                      "value": "No realizado"
+                    }
+                  ]
+                },
+                {
+                  "key": "otoacousticEmissions",
+                  "type": "SELECT",
+                  "label": "Otoemisiones acústicas (OEA)",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Pasa",
+                      "value": "Pasa"
+                    },
+                    {
+                      "label": "No pasa",
+                      "value": "No pasa"
+                    },
+                    {
+                      "label": "No realizado",
+                      "value": "No realizado"
+                    }
+                  ]
+                },
+                {
+                  "key": "hipUltrasound",
+                  "type": "SELECT",
+                  "label": "Ecografía de caderas",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Normal",
+                      "value": "Normal"
+                    },
+                    {
+                      "label": "Alterado",
+                      "value": "Alterado"
+                    },
+                    {
+                      "label": "No solicitada",
+                      "value": "No solicitada"
+                    }
+                  ]
+                },
+                {
+                  "key": "neonatalScreeningNotes",
+                  "type": "TEXTAREA",
+                  "label": "Observaciones de pesquisas",
+                  "required": false
+                }
+              ]
+            },
+            {
               "key": "family_history",
               "title": "ANTECEDENTES FAMILIARES",
               "fields": [
@@ -398,9 +689,23 @@
                   "required": false
                 },
                 {
+                  "key": "motherAge",
+                  "type": "NUMBER",
+                  "label": "Edad de la madre",
+                  "minimum": 0,
+                  "required": false
+                },
+                {
                   "key": "fatherFullName",
                   "type": "TEXT",
                   "label": "Nombre del padre",
+                  "required": false
+                },
+                {
+                  "key": "fatherAge",
+                  "type": "NUMBER",
+                  "label": "Edad del padre",
+                  "minimum": 0,
                   "required": false
                 },
                 {
@@ -594,6 +899,13 @@
                   "type": "TEXTAREA",
                   "label": "Plan terapéutico",
                   "required": false
+                },
+                {
+                  "key": "pendingTasks",
+                  "type": "TEXTAREA",
+                  "label": "Pendientes",
+                  "required": false,
+                  "placeholder": "Estudios, interconsultas o controles pendientes para la próxima visita."
                 },
                 {
                   "key": "followUpDate",
@@ -696,6 +1008,12 @@
                   "required": false
                 },
                 {
+                  "key": "insuranceMemberNumber",
+                  "type": "TEXT",
+                  "label": "Nº de afiliado",
+                  "required": false
+                },
+                {
                   "key": "address",
                   "type": "TEXT",
                   "label": "Dirección",
@@ -816,6 +1134,291 @@
               ]
             },
             {
+              "key": "perinatal_history",
+              "title": "ANTECEDENTES PERINATOLÓGICOS",
+              "enabled": true,
+              "fields": [
+                {
+                  "key": "gestationalAgeWeeks",
+                  "type": "NUMBER",
+                  "unit": "sem",
+                  "label": "Edad gestacional (EG)",
+                  "minimum": 0,
+                  "required": false
+                },
+                {
+                  "key": "birthWeightGrams",
+                  "type": "NUMBER",
+                  "unit": "g",
+                  "label": "Peso al nacer",
+                  "minimum": 0,
+                  "required": false
+                },
+                {
+                  "key": "deliveryType",
+                  "type": "SELECT",
+                  "label": "Tipo de parto",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Parto vaginal",
+                      "value": "Parto vaginal"
+                    },
+                    {
+                      "label": "Cesárea",
+                      "value": "Cesárea"
+                    },
+                    {
+                      "label": "Instrumental",
+                      "value": "Instrumental"
+                    }
+                  ]
+                },
+                {
+                  "key": "presentation",
+                  "type": "SELECT",
+                  "label": "Presentación",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Cefálica",
+                      "value": "Cefálica"
+                    },
+                    {
+                      "label": "Podálica",
+                      "value": "Podálica"
+                    },
+                    {
+                      "label": "Transversa",
+                      "value": "Transversa"
+                    },
+                    {
+                      "label": "Otra",
+                      "value": "Otra"
+                    }
+                  ]
+                },
+                {
+                  "key": "apgarScore",
+                  "type": "TEXT",
+                  "label": "Apgar",
+                  "required": false,
+                  "placeholder": "Ej.: 9/10"
+                },
+                {
+                  "key": "maternalBloodGroup",
+                  "type": "SELECT",
+                  "label": "Grupo y factor materno",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "A+",
+                      "value": "A+"
+                    },
+                    {
+                      "label": "A-",
+                      "value": "A-"
+                    },
+                    {
+                      "label": "B+",
+                      "value": "B+"
+                    },
+                    {
+                      "label": "B-",
+                      "value": "B-"
+                    },
+                    {
+                      "label": "AB+",
+                      "value": "AB+"
+                    },
+                    {
+                      "label": "AB-",
+                      "value": "AB-"
+                    },
+                    {
+                      "label": "0+",
+                      "value": "0+"
+                    },
+                    {
+                      "label": "0-",
+                      "value": "0-"
+                    }
+                  ]
+                },
+                {
+                  "key": "newbornBloodGroup",
+                  "type": "SELECT",
+                  "label": "Grupo y factor del recién nacido",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "A+",
+                      "value": "A+"
+                    },
+                    {
+                      "label": "A-",
+                      "value": "A-"
+                    },
+                    {
+                      "label": "B+",
+                      "value": "B+"
+                    },
+                    {
+                      "label": "B-",
+                      "value": "B-"
+                    },
+                    {
+                      "label": "AB+",
+                      "value": "AB+"
+                    },
+                    {
+                      "label": "AB-",
+                      "value": "AB-"
+                    },
+                    {
+                      "label": "0+",
+                      "value": "0+"
+                    },
+                    {
+                      "label": "0-",
+                      "value": "0-"
+                    }
+                  ]
+                },
+                {
+                  "key": "resuscitationRequired",
+                  "type": "BOOLEAN",
+                  "label": "¿Requirió reanimación?",
+                  "required": false
+                },
+                {
+                  "key": "resuscitationNotes",
+                  "type": "TEXTAREA",
+                  "label": "Detalle de reanimación",
+                  "required": false,
+                  "visibleWhen": {
+                    "equals": true,
+                    "fieldKey": "resuscitationRequired"
+                  }
+                },
+                {
+                  "key": "pregnancyPathology",
+                  "type": "TEXTAREA",
+                  "label": "Patología del embarazo / observaciones perinatales",
+                  "required": false
+                }
+              ]
+            },
+            {
+              "key": "neonatal_screenings",
+              "title": "PESQUISAS NEONATALES",
+              "enabled": true,
+              "fields": [
+                {
+                  "key": "metabolicScreening",
+                  "type": "SELECT",
+                  "label": "Errores congénitos del metabolismo (FEI)",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Normal",
+                      "value": "Normal"
+                    },
+                    {
+                      "label": "Alterado",
+                      "value": "Alterado"
+                    },
+                    {
+                      "label": "No realizado",
+                      "value": "No realizado"
+                    }
+                  ]
+                },
+                {
+                  "key": "fundusExam",
+                  "type": "SELECT",
+                  "label": "Fondo de ojo (FO)",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Normal",
+                      "value": "Normal"
+                    },
+                    {
+                      "label": "Alterado",
+                      "value": "Alterado"
+                    },
+                    {
+                      "label": "No realizado",
+                      "value": "No realizado"
+                    }
+                  ]
+                },
+                {
+                  "key": "otoacousticEmissions",
+                  "type": "SELECT",
+                  "label": "Otoemisiones acústicas (OEA)",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Pasa",
+                      "value": "Pasa"
+                    },
+                    {
+                      "label": "No pasa",
+                      "value": "No pasa"
+                    },
+                    {
+                      "label": "No realizado",
+                      "value": "No realizado"
+                    }
+                  ]
+                },
+                {
+                  "key": "hipUltrasound",
+                  "type": "SELECT",
+                  "label": "Ecografía de caderas",
+                  "required": false,
+                  "options": [
+                    {
+                      "label": "Pendiente",
+                      "value": "Pendiente"
+                    },
+                    {
+                      "label": "Normal",
+                      "value": "Normal"
+                    },
+                    {
+                      "label": "Alterado",
+                      "value": "Alterado"
+                    },
+                    {
+                      "label": "No solicitada",
+                      "value": "No solicitada"
+                    }
+                  ]
+                },
+                {
+                  "key": "neonatalScreeningNotes",
+                  "type": "TEXTAREA",
+                  "label": "Observaciones de pesquisas",
+                  "required": false
+                }
+              ]
+            },
+            {
               "key": "family_history",
               "title": "ANTECEDENTES FAMILIARES",
               "fields": [
@@ -879,9 +1482,23 @@
                   "required": false
                 },
                 {
+                  "key": "motherAge",
+                  "type": "NUMBER",
+                  "label": "Edad de la madre",
+                  "minimum": 0,
+                  "required": false
+                },
+                {
                   "key": "fatherFullName",
                   "type": "TEXT",
                   "label": "Nombre del padre",
+                  "required": false
+                },
+                {
+                  "key": "fatherAge",
+                  "type": "NUMBER",
+                  "label": "Edad del padre",
+                  "minimum": 0,
                   "required": false
                 },
                 {
@@ -1075,6 +1692,13 @@
                   "type": "TEXTAREA",
                   "label": "Plan terapéutico",
                   "required": false
+                },
+                {
+                  "key": "pendingTasks",
+                  "type": "TEXTAREA",
+                  "label": "Pendientes",
+                  "required": false,
+                  "placeholder": "Estudios, interconsultas o controles pendientes para la próxima visita."
                 },
                 {
                   "key": "followUpDate",
@@ -4695,6 +5319,12 @@
                 "required": false
               },
               {
+                "key": "sleepNotes",
+                "type": "TEXTAREA",
+                "label": "Sueño",
+                "required": false
+              },
+              {
                 "key": "neonatalObservations",
                 "type": "TEXTAREA",
                 "label": "Observaciones neonatales",
@@ -4711,6 +5341,80 @@
                 "key": "physicalExam",
                 "type": "TEXTAREA",
                 "label": "Examen físico",
+                "required": false
+              },
+              {
+                "key": "fontanelle",
+                "type": "SELECT",
+                "label": "Fontanela",
+                "required": false,
+                "options": [
+                  {
+                    "label": "Normotensa",
+                    "value": "Normotensa"
+                  },
+                  {
+                    "label": "Abombada",
+                    "value": "Abombada"
+                  },
+                  {
+                    "label": "Deprimida",
+                    "value": "Deprimida"
+                  },
+                  {
+                    "label": "Cerrada",
+                    "value": "Cerrada"
+                  }
+                ]
+              },
+              {
+                "key": "umbilicalCord",
+                "type": "SELECT",
+                "label": "Cordón umbilical",
+                "required": false,
+                "options": [
+                  {
+                    "label": "Presente sano",
+                    "value": "Presente sano"
+                  },
+                  {
+                    "label": "Secando",
+                    "value": "Secando"
+                  },
+                  {
+                    "label": "Caído",
+                    "value": "Caído"
+                  },
+                  {
+                    "label": "Con signos de infección",
+                    "value": "Con signos de infección"
+                  }
+                ]
+              },
+              {
+                "key": "ortolaniTest",
+                "type": "SELECT",
+                "label": "Maniobra de Ortolani",
+                "required": false,
+                "options": [
+                  {
+                    "label": "Negativa",
+                    "value": "Negativa"
+                  },
+                  {
+                    "label": "Positiva",
+                    "value": "Positiva"
+                  },
+                  {
+                    "label": "Dudosa",
+                    "value": "Dudosa"
+                  }
+                ]
+              },
+              {
+                "key": "primitiveReflexes",
+                "type": "TEXT",
+                "label": "Reflejos arcaicos (Moro / Prehensión / Marcha)",
                 "required": false
               }
             ]
@@ -4767,6 +5471,13 @@
                 "type": "TEXTAREA",
                 "label": "Indicaciones y pautas de alarma",
                 "required": false
+              },
+              {
+                "key": "pendingTasks",
+                "type": "TEXTAREA",
+                "label": "Pendientes",
+                "required": false,
+                "placeholder": "Estudios, interconsultas o controles pendientes para la próxima visita."
               },
               {
                 "key": "followUpDate",
@@ -4852,6 +5563,31 @@
             ]
           },
           {
+            "key": "habits_prevention",
+            "title": "Hábitos y prevención",
+            "enabled": true,
+            "fields": [
+              {
+                "key": "feedingAndSupplements",
+                "type": "TEXTAREA",
+                "label": "Alimentación y suplementación (Hierro / Vit. A, D y C)",
+                "required": false
+              },
+              {
+                "key": "sleepNotes",
+                "type": "TEXTAREA",
+                "label": "Sueño",
+                "required": false
+              },
+              {
+                "key": "oralHealth",
+                "type": "TEXT",
+                "label": "Salud bucal",
+                "required": false
+              }
+            ]
+          },
+          {
             "key": "physical_exam",
             "title": "Examen físico",
             "enabled": true,
@@ -4916,6 +5652,13 @@
                 "type": "TEXTAREA",
                 "label": "Indicaciones de seguimiento",
                 "required": false
+              },
+              {
+                "key": "pendingTasks",
+                "type": "TEXTAREA",
+                "label": "Pendientes",
+                "required": false,
+                "placeholder": "Estudios, interconsultas o controles pendientes para la próxima visita."
               },
               {
                 "key": "followUpDate",
@@ -5053,6 +5796,13 @@
                 "type": "TEXTAREA",
                 "label": "Indicaciones de seguimiento",
                 "required": false
+              },
+              {
+                "key": "pendingTasks",
+                "type": "TEXTAREA",
+                "label": "Pendientes",
+                "required": false,
+                "placeholder": "Estudios, interconsultas o controles pendientes para la próxima visita."
               },
               {
                 "key": "followUpDate",

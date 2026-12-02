@@ -201,3 +201,58 @@ func TestEncounterGrowthChartsUseOnlySelectedMeasurements(t *testing.T) {
 		})
 	}
 }
+
+func TestEncounterPretermGrowthChartsPDF(t *testing.T) {
+	zone := time.FixedZone("Argentina", -3*3600)
+	refs, err := growth.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pretermRefs, err := growth.LoadPreterm()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sex := "MALE"
+	patient := Patient{
+		FullName:  "Mateo Prematuro",
+		BirthDate: "2026-01-01",
+		Gender:    &sex,
+		Values:    json.RawMessage(`{"sys_sex":"MALE"}`),
+		Personal:  json.RawMessage(`{"perinatalInfo":{"gestationalAgeWeeks":30,"gestationalAgeDays":0}}`),
+	}
+	w := 2.1
+	h := 44.5
+	hc := 31.2
+	enc := Encounter{
+		EncounterSummary: EncounterSummary{
+			ID:           21,
+			Measurements: Measurements{Weight: &w, Height: &h, Head: &hc},
+		},
+		instant: time.Date(2026, 1, 29, 15, 0, 0, 0, time.UTC), // 28 days chronological -> 34w PMA
+	}
+	charts, err := encounterGrowthChartsWithPreterm(refs, pretermRefs, patient, enc, zone, "PRETERM")
+	if err != nil {
+		t.Fatalf("encounterGrowthChartsWithPreterm(PRETERM) error = %v", err)
+	}
+	if len(charts) != 3 {
+		t.Fatalf("expected 3 preterm postnatal PDF charts, got %d", len(charts))
+	}
+	for _, c := range charts {
+		if c.Definition.Reference != "INTERGROWTH-21st" {
+			t.Fatalf("expected INTERGROWTH-21st reference, got %s", c.Definition.Reference)
+		}
+		if len(c.Points) != 1 || math.Abs(c.Points[0].X-34.0) > 1e-6 {
+			t.Fatalf("expected 1 point at 34.0 weeks PMA, got %+v", c.Points)
+		}
+	}
+	out, err := renderClinicalHistoryPDF(clinicalHistoryPDFData{
+		Patient:     patient,
+		Encounter:   enc,
+		Charts:      charts,
+		GeneratedAt: time.Date(2026, 1, 29, 16, 0, 0, 0, time.UTC),
+		Zone:        zone,
+	})
+	if err != nil || len(out) == 0 {
+		t.Fatalf("renderClinicalHistoryPDF preterm error = %v (bytes=%d)", err, len(out))
+	}
+}

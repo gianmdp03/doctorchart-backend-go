@@ -27,17 +27,29 @@ type growthMeasurement struct {
 	Measurements Measurements       `json:"measurements"`
 	Evaluations  *growthEvaluations `json:"evaluations"`
 }
+type patientPerinatalGrowthInfo struct {
+	GestationalAgeWeeks   int     `json:"gestationalAgeWeeks"`
+	GestationalAgeDays    int     `json:"gestationalAgeDays"`
+	TotalGestationalDays  int     `json:"totalGestationalDays"`
+	IsPreterm             bool    `json:"isPreterm"`
+	PostmenstrualWeeks    float64 `json:"postmenstrualWeeks"`
+	CorrectedAgeDays      *int    `json:"correctedAgeDays,omitempty"`
+	CorrectedAgeFormatted string  `json:"correctedAgeFormatted,omitempty"`
+}
+
 type patientGrowth struct {
-	PatientID    int64                 `json:"patientId"`
-	BirthDate    string                `json:"birthDate"`
-	AsOfDate     string                `json:"asOfDate"`
-	AgeDays      int                   `json:"ageDays"`
-	AgeFormatted string                `json:"ageFormatted"`
-	ReferenceSex string                `json:"referenceSex"`
-	SexSource    string                `json:"sexSource"`
-	Status       string                `json:"status"`
-	Observations []growth.Observation  `json:"observations"`
-	Charts       []growth.PatientChart `json:"charts"`
+	PatientID     int64                       `json:"patientId"`
+	BirthDate     string                      `json:"birthDate"`
+	AsOfDate      string                      `json:"asOfDate"`
+	AgeDays       int                         `json:"ageDays"`
+	AgeFormatted  string                      `json:"ageFormatted"`
+	ReferenceSex  string                      `json:"referenceSex"`
+	SexSource     string                      `json:"sexSource"`
+	Status        string                      `json:"status"`
+	Observations  []growth.Observation        `json:"observations"`
+	Charts        []growth.PatientChart       `json:"charts"`
+	Perinatal     *patientPerinatalGrowthInfo `json:"perinatal,omitempty"`
+	PretermCharts []growth.PatientChart       `json:"pretermCharts,omitempty"`
 }
 type growthOptions struct {
 	sex   string
@@ -185,6 +197,34 @@ func (s *Service) PatientGrowth(ctx context.Context, user string, id int64, opti
 			return err
 		}
 		result.Charts = s.growth.PatientCharts(result.ReferenceSex, result.AgeDays, result.Observations)
+		perinatal, err := readPerinatalInfo(p.Personal)
+		if err != nil {
+			return err
+		}
+		var gaDaysPtr *int
+		if perinatal != nil {
+			totalGA := perinatal.TotalDays()
+			gaDaysPtr = &totalGA
+			info := &patientPerinatalGrowthInfo{
+				GestationalAgeWeeks:  perinatal.GestationalAgeWeeks,
+				GestationalAgeDays:   perinatal.GestationalAgeDays,
+				TotalGestationalDays: totalGA,
+				IsPreterm:            perinatal.IsPreterm(),
+				PostmenstrualWeeks:   float64(totalGA+result.AgeDays) / 7.0,
+			}
+			if perinatal.IsPreterm() {
+				correctedDays := result.AgeDays - (280 - totalGA)
+				info.CorrectedAgeDays = &correctedDays
+				if correctedDays >= 0 {
+					correctedOrigin := birth.AddDate(0, 0, 280-totalGA)
+					info.CorrectedAgeFormatted = pediatricAge(correctedOrigin, today)
+				}
+			}
+			result.Perinatal = info
+		}
+		if s.preterm != nil {
+			result.PretermCharts = s.preterm.PatientPretermCharts(result.ReferenceSex, gaDaysPtr, result.AgeDays, result.Observations)
+		}
 		return nil
 	})
 	return result, err

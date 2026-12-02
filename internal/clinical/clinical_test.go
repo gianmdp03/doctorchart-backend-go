@@ -166,3 +166,38 @@ func TestPatientHistoryDoesNotMaterializeAbsentFields(t *testing.T) {
 		t.Fatal("history normalization is not stable")
 	}
 }
+
+func TestPerinatalInfoNormalizationAndValidation(t *testing.T) {
+	p := Patient{Personal: json.RawMessage(`{"perinatalInfo":{"gestationalAgeWeeks":32,"gestationalAgeDays":4,"extra":"drop"},"birthMeasurements":{"weightKg":1.75}}`)}
+	if err := normalizePatientHistory(&p); err != nil {
+		t.Fatal(err)
+	}
+	info, err := readPerinatalInfo(p.Personal)
+	if err != nil || info == nil || info.GestationalAgeWeeks != 32 || info.GestationalAgeDays != 4 || !info.IsPreterm() {
+		t.Fatalf("unexpected perinatal info: %+v %v", info, err)
+	}
+
+	personal := map[string]any{}
+	if err := applyPerinatalRequest(personal, map[string]any{
+		"expectedVersion":     json.Number("0"),
+		"gestationalAgeWeeks": json.Number("31"),
+		"gestationalAgeDays":  json.Number("5"),
+		"weightKg":            json.Number("1.45"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(personal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readPerinatalInfo(raw)
+	if err != nil || saved == nil || saved.TotalDays() != 31*7+5 {
+		t.Fatalf("saved perinatal info mismatch: %+v %v", saved, err)
+	}
+	if err := applyPerinatalRequest(personal, map[string]any{
+		"expectedVersion":     json.Number("1"),
+		"gestationalAgeWeeks": json.Number("20"),
+	}); err == nil {
+		t.Fatal("accepted out-of-range gestational age")
+	}
+}

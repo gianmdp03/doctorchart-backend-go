@@ -24,6 +24,10 @@ type downSeriesPoint struct {
 }
 
 func encounterGrowthCharts(refs *growth.References, patient Patient, enc Encounter, zone *time.Location, reference string) ([]growth.PatientChart, error) {
+	return encounterGrowthChartsWithPreterm(refs, nil, patient, enc, zone, reference)
+}
+
+func encounterGrowthChartsWithPreterm(refs *growth.References, preterm *growth.PretermReferences, patient Patient, enc Encounter, zone *time.Location, reference string) ([]growth.PatientChart, error) {
 	m := enc.Measurements
 	if m.Weight == nil && m.Height == nil && m.Head == nil {
 		return nil, nil
@@ -55,7 +59,7 @@ func encounterGrowthCharts(refs *growth.References, patient Patient, enc Encount
 	}}
 
 	var charts []growth.PatientChart
-	if reference != "DOWN" {
+	if reference != "DOWN" && reference != "PRETERM" {
 		for _, chart := range refs.PatientCharts(sex, days, observations) {
 			if len(chart.Points) > 0 {
 				charts = append(charts, chart)
@@ -69,6 +73,27 @@ func encounterGrowthCharts(refs *growth.References, patient Patient, enc Encount
 	}
 	if includeDown {
 		charts = append(charts, downChartsForPatient(patient.BirthDate, sex, observations)...)
+	}
+	if preterm != nil {
+		perinatal, err := readPerinatalInfo(patient.Personal)
+		if err != nil {
+			return nil, err
+		}
+		if perinatal != nil && perinatal.IsPreterm() {
+			gaDays := perinatal.TotalDays()
+			pmaDays := gaDays + days
+			includePreterm := reference == "PRETERM"
+			if reference == "AUTO" && pmaDays >= growth.PretermMinPostDays && pmaDays <= growth.PretermMaxPostDays {
+				includePreterm = true
+			}
+			if includePreterm {
+				for _, chart := range preterm.PatientPretermCharts(sex, &gaDays, days, observations) {
+					if len(chart.Points) > 0 {
+						charts = append(charts, chart)
+					}
+				}
+			}
+		}
 	}
 	return charts, nil
 }
@@ -277,6 +302,18 @@ func renderVectorGrowthChart(pdf *fpdf.Fpdf, translate func(string) string, char
 	pdf.SetLineWidth(0.6)
 	pdf.Rect(plotX, plotY, plotW, plotH, "D")
 
+	// Reference term line (37 weeks PMA) on preterm postnatal longitudinal charts
+	if chart.Definition.X.Variable == "POSTMENSTRUAL_AGE" && chart.Definition.X.Min < 37 && chart.Definition.X.Max > 37 {
+		x37 := toX(37)
+		pdf.SetDrawColor(148, 163, 184)
+		pdf.SetLineWidth(0.45)
+		pdf.Line(x37, plotY, x37, plotY+plotH)
+		pdf.SetFont("Clinical", "", 6.0)
+		pdf.SetTextColor(100, 116, 139)
+		pdf.SetXY(x37+2, plotY+2)
+		pdf.CellFormat(56, 8, "37 sem (Término)", "", 0, "L", false, 0, "")
+	}
+
 	// Reference curves
 	if len(chart.Curves) > 1 {
 		curveCount := len(chart.Curves[0].Values)
@@ -345,7 +382,8 @@ func renderVectorGrowthChart(pdf *fpdf.Fpdf, translate func(string) string, char
 
 	// Axis captions
 	axisNames := map[string]string{
-		"AGE": "Edad", "WEIGHT": "Peso", "LENGTH": "Longitud", "HEIGHT": "Talla",
+		"AGE": "Edad", "GESTATIONAL_AGE": "Edad gestacional", "POSTMENSTRUAL_AGE": "Edad posmenstrual",
+		"WEIGHT": "Peso", "LENGTH": "Longitud", "HEIGHT": "Talla",
 		"HEAD_CIRCUMFERENCE": "Perímetro cefálico", "BMI": "IMC",
 	}
 	axisCaption := func(axis growth.Axis) string {
