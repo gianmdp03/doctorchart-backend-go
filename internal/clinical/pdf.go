@@ -355,7 +355,7 @@ func (s *Service) printPDF(doc printDocument, metadata url.Values) ([]byte, erro
 		return nil, contentErr
 	}
 	if err := pdf.Output(&buffer); err != nil {
-		return nil, api.Failure(500, "PDF_GENERATION_FAILED", "Error al generar el documento PDF clínico: "+err.Error())
+		return nil, api.Failure(500, "PDF_GENERATION_FAILED", "Error al generar el documento PDF clínico.")
 	}
 	out := buffer.Bytes()
 	if s.pdfCache != nil {

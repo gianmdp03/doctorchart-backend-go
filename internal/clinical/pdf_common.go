@@ -600,7 +600,7 @@ func (d *clinicalPDFDoc) renderSignatureBlock(sig *workspace.SignatureAsset, aut
 func (d *clinicalPDFDoc) bytes(errMessage string) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := d.pdf.Output(&buf); err != nil {
-		return nil, api.Failure(500, "PDF_GENERATION_FAILED", errMessage+err.Error())
+		return nil, api.Failure(500, "PDF_GENERATION_FAILED", strings.TrimSuffix(strings.TrimSpace(errMessage), ":"))
 	}
 	return buf.Bytes(), nil
 }

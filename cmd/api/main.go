@@ -118,7 +118,7 @@ func run() error {
 			return err
 		}
 	}
-	workspaces := workspace.New(pool, validator).WithReviewAuthority(reviews).WithLogoConverter(files)
+	workspaces := workspace.New(pool, validator).WithReviewAuthority(reviews).WithLogoConverter(files).SetCalculatorsEnabled(c.CalculatorsEnabled)
 	workspaces.Routes(mux)
 	clinics.NewWithBookings(pool, entitlements, c.SchedulesEnabled, c.BookingsEnabled).WithPublicBookings(c.PublicBookingsEnabled, c.GatewaySecret).WithStaff(c.StaffEnabled, c.StaffOrigin).WithNotifications(notices).Routes(mux)
 	clinicalService, err := clinical.New(pool, workspaces, validator, rules, files)
@@ -131,7 +131,9 @@ func run() error {
 	clinicalService.PrescriptionRoutes(mux)
 	clinicalService.GrowthRoutes(mux)
 	clinicalService.VaccinationRoutes(mux)
-	clinicalService.CalculatorRoutes(mux)
+	if c.CalculatorsEnabled {
+		clinicalService.CalculatorRoutes(mux)
+	}
 	clinicalService.StudyRoutes(mux)
 	clinicalService.WhatsAppConsultationRoutes(mux)
 	clinicalService.ClinicalSummaryRoutes(mux)

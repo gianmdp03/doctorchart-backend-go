@@ -27,7 +27,7 @@ func (s *Service) bookingPortalRoutes(mux *http.ServeMux) {
 	}
 	register("access/request", "portal-request", 6, s.requestPortalCode)
 	register("access/verify", "portal-verify", 12, s.verifyPortalCode)
-	register("my-bookings", "portal-list", 30, s.portalBookings)
+	register("my-bookings", "portal-list", 12, s.portalBookings)
 	register("my-bookings/change", "portal-change", 10, s.changePortalBooking)
 	register("my-bookings/logout", "portal-logout", 10, s.closePortal)
 }
@@ -145,6 +145,18 @@ func (s *Service) staffRecoverEmail(w http.ResponseWriter, r *http.Request) erro
 			return err
 		}
 		if !s.notices.MatchesRecoveryCode(id, req.Code, stored) {
+			var attempts int
+			if err = s.pool.QueryRow(r.Context(), "INSERT INTO staff_rate_windows(key,bucket,attempts) VALUES($1,$2,1) ON CONFLICT(key,bucket) DO UPDATE SET attempts=staff_rate_windows.attempts+1 RETURNING attempts", staffHash("email-recovery-attempts:"+id), expires.UTC().Truncate(time.Hour)).Scan(&attempts); err != nil {
+				return err
+			}
+			if attempts >= 5 {
+				if _, err = tx.Exec(r.Context(), "UPDATE staff_email_recovery SET consumed_at=clock_timestamp() WHERE id=$1 AND consumed_at IS NULL", id); err != nil {
+					return err
+				}
+				if err = tx.Commit(r.Context()); err != nil {
+					return err
+				}
+			}
 			return staffCredentials()
 		}
 		token := staffToken()

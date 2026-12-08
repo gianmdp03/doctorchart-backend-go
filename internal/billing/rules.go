@@ -42,7 +42,7 @@ const rulesMaxAge = 10 * time.Minute
 var patientLimitsByPlan = map[string]int{"BASIC": 300, "PRO": 1000, "UNLIMITED": -1}
 
 func New(url string) *Rules {
-	return &Rules{url: strings.TrimSuffix(url, "/") + "/api/billing/limits/DOCTORCHART", client: &http.Client{Timeout: 6 * time.Second}, tiers: map[string]map[string]any{
+	return &Rules{url: strings.TrimSuffix(url, "/") + "/api/billing/limits/DOCTORCHART", client: &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, tiers: map[string]map[string]any{
 		"BASIC":     {"max_patients": patientLimitsByPlan["BASIC"], "max_records_per_patient": 100},
 		"PRO":       {"max_patients": patientLimitsByPlan["PRO"], "max_records_per_patient": 1000},
 		"UNLIMITED": {"max_patients": patientLimitsByPlan["UNLIMITED"], "max_records_per_patient": -1},

@@ -314,3 +314,24 @@ func TestStaffExpiredInvitationAndBillingOutage(t *testing.T) {
 	}
 	assertCode(t, staffReq(f, client, "POST", "/owners/"+owner+"/bookings", map[string]string{"clinicId": c.ID, "start": start.Format(time.RFC3339), "contactName": "No-default-grant"}), 503, "ENTITLEMENTS_UNAVAILABLE")
 }
+
+func TestStaffMutateDoesNotOracleUnassignedClinicBookingIDs(t *testing.T) {
+	f, c1, start := staffFixture(t)
+	c2 := scheduleClinicFixture(t, f)
+	assertCode(t, f.request("PATCH", "/clinics/"+c2.ID, owner, `{"expectedVersion":"0","timezone":"UTC"}`), 200, "")
+	weekday := (int(start.Weekday())+6)%7 + 1
+	assertCode(t, f.request("PUT", "/clinics/"+c2.ID+"/schedule", owner, scheduleBody("0", weekday, "13:00", "16:00")), 200, "")
+	_, code := staffInvite(t, f, owner, c1, []string{"view", "create", "reschedule", "status"})
+	client := staffActivateTest(t, f, code)
+	created := bookingRequestFixture(f, "POST", "/bookings", owner, newBookingKey(), jsonString(map[string]any{
+		"clinicId": c2.ID, "start": start.Add(4 * time.Hour).Format(time.RFC3339), "contactName": "Paciente B",
+	}))
+	assertCode(t, created, 201, "")
+	b2 := booked(t, created)
+	// Invalid payload must fail uniformly with 400 for both unassigned-clinic and nonexistent IDs.
+	wUnassigned := staffReq(f, client, "PATCH", "/owners/"+owner+"/bookings/"+b2.ID+"/status", map[string]any{})
+	wMissing := staffReq(f, client, "PATCH", "/owners/"+owner+"/bookings/999999/status", map[string]any{})
+	if wUnassigned.Code != 400 || wMissing.Code != 400 || wUnassigned.Body.String() != wMissing.Body.String() {
+		t.Fatalf("booking ID existence oracle leaked: unassigned=%d %s missing=%d %s", wUnassigned.Code, wUnassigned.Body.String(), wMissing.Code, wMissing.Body.String())
+	}
+}

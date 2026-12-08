@@ -244,11 +244,7 @@ func (s *Service) CalculatorRoutes(mux *http.ServeMux) {
 		}
 		if err == nil {
 			accessReference(r.Context(), &log.ID, &log.PatientID, nil)
-			scheme := "http"
-			if r.TLS != nil {
-				scheme = "https"
-			}
-			w.Header().Set("Location", scheme+"://"+r.Host+r.URL.Path+"/"+strconv.FormatInt(log.ID, 10))
+			w.Header().Set("Location", r.URL.Path+"/"+strconv.FormatInt(log.ID, 10))
 		}
 		clinicalReply(w, log, err, 201)
 	})

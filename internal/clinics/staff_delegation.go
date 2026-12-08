@@ -178,16 +178,16 @@ func (s *Service) staffMutate(w http.ResponseWriter, r *http.Request, op string)
 	if err != nil {
 		return err
 	}
-	var previous Booking
-	if op != "create" {
-		previous, err = ownedBooking(r.Context(), s.pool, a.owner, r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-	}
 	request, key, hash, err := decodeBooking(w, r, op)
 	if err != nil {
 		return err
+	}
+	var previous Booking
+	if op != "create" {
+		if _, err = decimal(r.PathValue("id"), true); err != nil {
+			return err
+		}
+		previous = Booking{ID: r.PathValue("id")}
 	}
 	if op == "status" && request.Status == "CANCELLED" {
 		a.operation = "cancel"

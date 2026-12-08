@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 	"io"
 	"net/http"
@@ -77,33 +79,68 @@ func (s *Service) challenge(w http.ResponseWriter, r *http.Request) error {
 	api.WriteJSON(w, 200, map[string]any{"token": token, "difficulty": 18})
 	return nil
 }
-func (s *Service) verifyProof(token, solution, network string) (string, error) {
+func (s *Service) verifyProofClaims(token, solution, network string) (string, int64, error) {
 	if len(token) > 1024 || len(solution) > 12 {
-		return "", publicDenied()
+		return "", 0, publicDenied()
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 {
-		return "", publicDenied()
+		return "", 0, publicDenied()
 	}
 	signature, err := hex.DecodeString(parts[1])
 	if err != nil || !hmac.Equal(signature, s.proofMAC(parts[0])) {
-		return "", publicDenied()
+		return "", 0, publicDenied()
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	var claims proofClaims
 	if err != nil || json.Unmarshal(raw, &claims) != nil || claims.Network != network || claims.Expires < time.Now().Unix() || claims.Expires > time.Now().Add(5*time.Minute).Unix() {
-		return "", publicDenied()
+		return "", 0, publicDenied()
 	}
 	n, err := strconv.ParseUint(solution, 10, 40)
 	if err != nil || strconv.FormatUint(n, 10) != solution {
-		return "", publicDenied()
+		return "", 0, publicDenied()
 	}
 	sum := sha256.Sum256([]byte(token + "." + solution))
 	if sum[0] != 0 || sum[1] != 0 || sum[2]&192 != 0 {
-		return "", api.Failure(403, "INVALID_CHALLENGE", "La verificación automática venció o no es válida. Reintentá.")
+		return "", 0, api.Failure(403, "INVALID_CHALLENGE", "La verificación automática venció o no es válida. Reintentá.")
 	}
 	hash := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(hash[:]), nil
+	return hex.EncodeToString(hash[:]), claims.Expires, nil
+}
+type proofDB interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func (s *Service) verifyProof(token, solution, network string) (string, error) {
+	hash, _, err := s.verifyProofClaims(token, solution, network)
+	return hash, err
+}
+func (s *Service) verifyAndConsumeProof(ctx context.Context, token, solution, network string) (string, error) {
+	return s.verifyAndConsumeProofOn(ctx, s.pool, token, solution, network)
+}
+func (s *Service) verifyAndConsumeProofTx(ctx context.Context, tx pgx.Tx, token, solution, network string) (string, error) {
+	return s.verifyAndConsumeProofOn(ctx, tx, token, solution, network)
+}
+func (s *Service) verifyAndConsumeProofOn(ctx context.Context, db proofDB, token, solution, network string) (string, error) {
+	hash, expires, err := s.verifyProofClaims(token, solution, network)
+	if err != nil {
+		return "", err
+	}
+	var used int
+	minute := expires / 60
+	if err := db.QueryRow(ctx, "INSERT INTO public_booking_rate_windows(subject,kind,minute,used) VALUES($1,'pow-used',$2,1) ON CONFLICT(subject,kind,minute) DO UPDATE SET used=public_booking_rate_windows.used+1 RETURNING used", hash, minute).Scan(&used); err != nil {
+		return "", err
+	}
+	if used == 1 {
+		if _, err := db.Exec(ctx, "DELETE FROM public_booking_rate_windows WHERE kind='pow-used' AND minute<$1", time.Now().Unix()/60-120); err != nil {
+			return "", err
+		}
+	}
+	if used > 1 {
+		return "", api.Failure(403, "INVALID_CHALLENGE", "La verificación automática venció o no es válida. Reintentá.")
+	}
+	return hash, nil
 }
 func decodePublic(w http.ResponseWriter, r *http.Request, target any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 16384)

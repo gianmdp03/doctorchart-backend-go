@@ -142,7 +142,7 @@ func (s *Service) requestPortalCode(w http.ResponseWriter, r *http.Request) erro
 	if err := decodePublic(w, r, &req); err != nil {
 		return err
 	}
-	proof, err := s.verifyProof(req.Challenge, req.Solution, r.Header.Get("X-Public-Client"))
+	proof, err := s.verifyAndConsumeProof(r.Context(), req.Challenge, req.Solution, r.Header.Get("X-Public-Client"))
 	if err != nil {
 		return err
 	}
@@ -296,7 +296,7 @@ func (s *Service) portalBookings(w http.ResponseWriter, r *http.Request) error {
 		if !dniPattern.MatchString(req.Document) {
 			return field("document", "INVALID_DOCUMENT")
 		}
-		if _, err := s.verifyProof(req.Challenge, req.Solution, r.Header.Get("X-Public-Client")); err != nil {
+		if _, err := s.verifyAndConsumeProof(r.Context(), req.Challenge, req.Solution, r.Header.Get("X-Public-Client")); err != nil {
 			return err
 		}
 		return s.previewPortalBookings(w, r, req.Document, req.Offset)

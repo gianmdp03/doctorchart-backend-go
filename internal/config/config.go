@@ -33,6 +33,7 @@ type Config struct {
 	StaffEnabled          bool
 	StaffOrigin           string
 	PublicBookingsEnabled bool
+	CalculatorsEnabled    bool
 	Storage               storage.Config
 }
 
@@ -105,6 +106,9 @@ func Load() (Config, error) {
 		return c, errors.New("PUBLIC_BOOKINGS_ENABLED requiere BOOKINGS_ENABLED")
 	}
 	if c.StaffEnabled, err = parseBool(get("features.staff.enabled", "STAFF_ENABLED", "false"), "STAFF_ENABLED debe ser true o false"); err != nil {
+		return c, err
+	}
+	if c.CalculatorsEnabled, err = parseBool(get("features.calculators.enabled", "CALCULATORS_ENABLED", "false"), "CALCULATORS_ENABLED debe ser true o false"); err != nil {
 		return c, err
 	}
 	c.StaffOrigin = get("features.staff.origin", "STAFF_ORIGIN", "")

@@ -726,3 +726,56 @@ func TestResolvePortalIdentityNormalizesBeforeReturn(t *testing.T) {
 		t.Fatalf("expected 400 validation error for blank email, got %v", err)
 	}
 }
+
+func TestPublicPortalProofReplayAndStaffRecoveryAttemptCap(t *testing.T) {
+	f, c, start, publication, notices, sender := notificationFixture(t)
+	_, _ = notificationBooking(t, f, publication, start)
+
+	solveChallenge := func() (string, string) {
+		ch := pubRequest(f, "POST", "/public/appointments/challenge", "", map[string]any{})
+		assertCode(t, ch, 200, "")
+		var proof struct{ Token string }
+		if err := json.Unmarshal(ch.Body.Bytes(), &proof); err != nil {
+			t.Fatal(err)
+		}
+		for n := 0; ; n++ {
+			v := strconv.Itoa(n)
+			h := sha256.Sum256([]byte(proof.Token + "." + v))
+			if h[0] == 0 && h[1] == 0 && h[2]&192 == 0 {
+				return proof.Token, v
+			}
+		}
+	}
+
+	token, solution := solveChallenge()
+	first := pubRequest(f, "POST", "/public/appointments/my-bookings", "", map[string]any{"document": testPortalIdentity.Document, "offset": 0, "challenge": token, "solution": solution})
+	assertCode(t, first, 200, "")
+	replay := pubRequest(f, "POST", "/public/appointments/my-bookings", "", map[string]any{"document": testPortalIdentity.Document, "offset": 0, "challenge": token, "solution": solution})
+	assertCode(t, replay, 403, "INVALID_CHALLENGE")
+
+	// Staff email recovery code is invalidated after 5 failed attempts.
+	_, inviteCode := staffInvite(t, f, owner, c, []string{"view"})
+	_ = staffActivateTest(t, f, inviteCode)
+	processMail(t, notices)
+	assertCode(t, staffReq(f, staffTestClient{}, "POST", "/recovery-email", map[string]string{"email": "assistant@example.invalid"}), 202, "")
+	processMail(t, notices)
+	var emailCode string
+	for _, msg := range sender.messages {
+		for _, line := range strings.Split(msg.Text, "\n") {
+			if staffEmailCode.MatchString(line) {
+				emailCode = line
+			}
+		}
+	}
+	if emailCode == "" {
+		t.Fatal("missing staff recovery code")
+	}
+	wrongCode := "000000"
+	if wrongCode == emailCode {
+		wrongCode = "999999"
+	}
+	for i := 0; i < 5; i++ {
+		assertCode(t, staffReq(f, staffTestClient{}, "POST", "/recover-email", map[string]string{"email": "assistant@example.invalid", "emailCode": wrongCode}), 401, "INVALID_CREDENTIALS")
+	}
+	assertCode(t, staffReq(f, staffTestClient{}, "POST", "/recover-email", map[string]string{"email": "assistant@example.invalid", "emailCode": emailCode}), 401, "INVALID_CREDENTIALS")
+}

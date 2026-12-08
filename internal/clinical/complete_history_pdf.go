@@ -154,7 +154,11 @@ func (s *Service) CompleteClinicalHistoryPDF(ctx context.Context, identity api.I
 		data.Logo = logo
 		data.Signature = sig
 
-		if opts.IncludeVaccinations && s.hasFeature(ctx, tx, identity.UserID, "PATIENT_VACCINATION") {
+		hasVaccination, err := s.hasFeature(ctx, tx, identity.UserID, "PATIENT_VACCINATION")
+		if err != nil {
+			return err
+		}
+		if opts.IncludeVaccinations && hasVaccination {
 			cal, err := loadCalendar(ctx, tx)
 			if err != nil {
 				return err
@@ -166,14 +170,22 @@ func (s *Service) CompleteClinicalHistoryPDF(ctx context.Context, identity api.I
 			data.Vaccinations = &sched
 		}
 
-		if opts.IncludeGrowthCharts && s.hasFeature(ctx, tx, identity.UserID, "GROWTH") {
+		hasGrowth, err := s.hasFeature(ctx, tx, identity.UserID, "GROWTH")
+		if err != nil {
+			return err
+		}
+		if opts.IncludeGrowthCharts && hasGrowth {
 			data.Charts, err = s.completeHistoryGrowthCharts(ctx, tx, patient, data.Encounters, data.Zone, growthRef)
 			if err != nil {
 				return err
 			}
 		}
 
-		if opts.IncludeStudies && s.hasFeature(ctx, tx, identity.UserID, "STUDIES") {
+		hasStudies, err := s.hasFeature(ctx, tx, identity.UserID, "STUDIES")
+		if err != nil {
+			return err
+		}
+		if opts.IncludeStudies && hasStudies {
 			studyRows, err := tx.Query(ctx, "SELECT "+studyColumns+" FROM patient_medical_studies WHERE patient_id=$1 AND annulled_at IS NULL ORDER BY uploaded_at ASC, id ASC", patientID)
 			if err != nil {
 				return err
@@ -204,16 +216,19 @@ func (s *Service) CompleteClinicalHistoryPDF(ctx context.Context, identity api.I
 	return pdfBytes, fmt.Sprintf("historia-clinica-%s.pdf", patientPDFSlug(data.Patient.FullName, patientID)), nil
 }
 
-func (s *Service) hasFeature(ctx context.Context, tx pgx.Tx, userID, feature string) bool {
+func (s *Service) hasFeature(ctx context.Context, tx pgx.Tx, userID, feature string) (bool, error) {
 	if s.workspaces == nil {
-		return false
+		return false, nil
 	}
 	err := s.workspaces.Feature(ctx, tx, userID, feature)
 	if err == nil {
-		return true
+		return true, nil
 	}
 	var failure *api.Error
-	return !errors.As(err, &failure)
+	if errors.As(err, &failure) {
+		return false, nil
+	}
+	return false, err
 }
 
 func collectPatientBackgroundFields(patient Patient) []pdfField {

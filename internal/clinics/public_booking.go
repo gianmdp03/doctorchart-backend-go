@@ -136,7 +136,7 @@ func (a *publicAdmission) check(ctx context.Context, tx pgx.Tx, s *Service, work
 	if err := checkPublicForm(current.Form, a.request.FormVersion, a.request.Answers); err != nil {
 		return err
 	}
-	a.challengeHash, err = s.verifyProof(a.request.Challenge, a.request.Solution, a.network)
+	a.challengeHash, err = s.verifyAndConsumeProofTx(ctx, tx, a.request.Challenge, a.request.Solution, a.network)
 	return err
 }
 
