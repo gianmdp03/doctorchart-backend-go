@@ -149,9 +149,6 @@ func TestLegacyDatabaseSettingsDoNotConfigurePostgreSQL(t *testing.T) {
 	if err != nil || c.DatabaseURL != current {
 		t.Fatal("legacy settings changed explicit DATABASE_URL", err)
 	}
-	if c.CalculatorsEnabled {
-		t.Fatal("CALCULATORS_ENABLED must default to false")
-	}
 }
 
 func TestDedicatedDoctorChartSecretsAndFallbacks(t *testing.T) {

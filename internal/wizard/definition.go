@@ -79,7 +79,7 @@ func (v *Validator) ValidateEncounterForm(form map[string]any) error {
 		"schemaVersion": json.Number("1"),
 		"patientForm":   minimalPatientForm(),
 		"encounterForm": form,
-		"modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "AI_ASSISTANT": false, "GROWTH_CHARTS": false},
+		"modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "GROWTH_CHARTS": false},
 	}
 	if err := v.Validate(wrapped); err != nil {
 		return err
@@ -104,7 +104,7 @@ func (v *Validator) ValidateEncounterFormTransition(previous, next map[string]an
 		"schemaVersion": json.Number("1"),
 		"patientForm":   minimalPatientForm(),
 		"encounterForm": next,
-		"modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "AI_ASSISTANT": false, "GROWTH_CHARTS": false},
+		"modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "GROWTH_CHARTS": false},
 	}
 	var prevWrapped map[string]any
 	if previous != nil {
@@ -112,7 +112,7 @@ func (v *Validator) ValidateEncounterFormTransition(previous, next map[string]an
 			"schemaVersion": json.Number("1"),
 			"patientForm":   minimalPatientForm(),
 			"encounterForm": previous,
-			"modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "AI_ASSISTANT": false, "GROWTH_CHARTS": false},
+			"modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "GROWTH_CHARTS": false},
 		}
 	}
 	if err := v.Transition(prevWrapped, nextWrapped); err != nil {

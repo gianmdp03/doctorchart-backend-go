@@ -13,7 +13,7 @@
 
 ## Aislamiento clínico
 
-Go valida la cuenta y el contexto de especialidad y fija ambos en la transacción. Las políticas RLS del rol de la app limitan lecturas y escrituras en fichas, consultas, recetas, estudios, vacunación, cálculos clínicos y las líneas de recetas. El rol de medios accede al catálogo operativo de adjuntos, su cola y el marcador de esquema. Para verificar referencias antes de compactar la recuperación, puede consultar únicamente la columna `media_asset_id` de estudios. La API verifica la ficha antes de abrir un archivo.
+Go valida la cuenta y el contexto de especialidad y fija ambos en la transacción. Las políticas RLS del rol de la app limitan lecturas y escrituras en fichas, consultas, recetas, estudios, vacunación y las líneas de recetas. El rol de medios accede al catálogo operativo de adjuntos, su cola y el marcador de esquema. Para verificar referencias antes de compactar la recuperación, puede consultar únicamente la columna `media_asset_id` de estudios. La API verifica la ficha antes de abrir un archivo.
 
 Las excepciones devuelven un resultado acotado. El cupo de pacientes devuelve el total de la cuenta. El trabajo de archivos consulta si una clave de su cola conserva una referencia. Los turnos usan la especialidad persistida del turno al vincular una ficha.
 

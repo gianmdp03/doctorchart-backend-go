@@ -76,7 +76,6 @@ func TestPatientContextClinicalHTTPIsolation(t *testing.T) {
 	s.PrescriptionRoutes(mux)
 	s.GrowthRoutes(mux)
 	s.VaccinationRoutes(mux)
-	s.CalculatorRoutes(mux)
 	s.StudyRoutes(mux)
 	s.PrintRoutes(mux)
 	handler := api.Gateway("context-fixture", api.Dispatch(mux))
@@ -110,7 +109,7 @@ func TestPatientContextClinicalHTTPIsolation(t *testing.T) {
 	for _, path := range []string{
 		fmt.Sprintf("/patients/%d", pA.ID), fmt.Sprintf("/patients/%d/clinical-summary", pA.ID), fmt.Sprintf("/patients/%d/studies", pA.ID), fmt.Sprintf("/patients/%d/prescriptions", pA.ID),
 		fmt.Sprintf("/patients/%d/vaccinations", pA.ID), fmt.Sprintf("/patients/%d/growth", pA.ID), fmt.Sprintf("/patients/%d/measurements", pA.ID),
-		fmt.Sprintf("/encounters/patient/%d", pA.ID), fmt.Sprintf("/encounters/%d", eA.ID), fmt.Sprintf("/calculators/patients/%d/history", pA.ID), fmt.Sprintf("/calculators/patients/%d/autofill", pA.ID),
+		fmt.Sprintf("/encounters/patient/%d", pA.ID), fmt.Sprintf("/encounters/%d", eA.ID),
 		fmt.Sprintf("/patients/%d/prescriptions/%d/print", pA.ID, rx.ID), fmt.Sprintf("/patients/%d/prescriptions/%d/pdf", pB.ID, rx.ID),
 	} {
 		w := call("GET", path, "integrity-other", fmt.Sprint(b.ContextID), nil)

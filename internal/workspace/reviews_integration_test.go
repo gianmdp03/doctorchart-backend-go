@@ -118,7 +118,7 @@ func TestTemplateReviewHTTPApprovalLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	form["modulesConfig"].(map[string]any)["AI_ASSISTANT"] = !form["modulesConfig"].(map[string]any)["AI_ASSISTANT"].(bool)
+	form["modulesConfig"].(map[string]any)["MEDICATION_CATALOG"] = !form["modulesConfig"].(map[string]any)["MEDICATION_CATALOG"].(bool)
 	var replies [3]int
 	var wg sync.WaitGroup
 	wg.Add(3)

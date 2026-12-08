@@ -135,7 +135,7 @@ func (v *Validator) EvaluateUpdate(form, values, context, previous map[string]an
 func (v *Validator) evaluate(form, values, context, previous map[string]any) (Evaluation, error) {
 	form = WithClinicalHistory(form)
 	result := Evaluation{Projections: map[string]any{}, Results: map[string]FormulaResult{}, Values: map[string]any{}}
-	wrapped := map[string]any{"schemaVersion": json.Number("1"), "patientForm": form, "encounterForm": map[string]any{"categories": []any{}}, "modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "AI_ASSISTANT": false, "GROWTH_CHARTS": false}}
+	wrapped := map[string]any{"schemaVersion": json.Number("1"), "patientForm": form, "encounterForm": map[string]any{"categories": []any{}}, "modulesConfig": map[string]any{"MEDICATION_CATALOG": false, "GROWTH_CHARTS": false}}
 	// Saved encounter forms do not contain the system profile. Validate them against a minimal core.
 	profile := false
 	for _, category := range list(form["categories"]) {

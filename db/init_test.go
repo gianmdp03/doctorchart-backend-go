@@ -58,7 +58,7 @@ func TestBaselineEmptyRestartAndSequences(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := pool.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname='public'").Scan(&count); err != nil || count != 63 {
+	if err := pool.QueryRow("SELECT count(*) FROM pg_tables WHERE schemaname='public'").Scan(&count); err != nil || count != 58 {
 		t.Fatal(count, err)
 	}
 	var generation int64
@@ -259,6 +259,9 @@ func TestConsolidatedCatalogDerivation(t *testing.T) {
 	if _, err = tx.Exec(migration021); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = tx.Exec(migration022); err != nil {
+		t.Fatal(err)
+	}
 	var major int
 	var catalog string
 	if err = tx.QueryRow("SELECT current_setting('server_version_num')::integer / 10000").Scan(&major); err != nil {
@@ -316,10 +319,10 @@ func TestMigration20To21PreservesDataAndRevisions(t *testing.T) {
 	beforeWhatsApp := readString(t, pool, "SELECT jsonb_agg(to_jsonb(w) ORDER BY id)::text FROM patient_whatsapp_consultations w")
 
 	if err := ensureFixture(ctx, pool, nil); err != nil {
-		t.Fatalf("v20 -> v21 migration failed: %v", err)
+		t.Fatalf("v20 -> v22 migration failed: %v", err)
 	}
-	if readString(t, pool, "SELECT baseline_version::text FROM app_schema_state WHERE id=1") != "21" {
-		t.Fatal("expected migrated schema version 21")
+	if readString(t, pool, "SELECT baseline_version::text FROM app_schema_state WHERE id=1") != "22" {
+		t.Fatal("expected migrated schema version 22")
 	}
 	if beforePatients != readString(t, pool, "SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM patients p") ||
 		beforeEncounters != readString(t, pool, "SELECT jsonb_agg(to_jsonb(e) ORDER BY id)::text FROM clinical_encounters e") ||
@@ -339,6 +342,82 @@ func TestMigration20To21PreservesDataAndRevisions(t *testing.T) {
 	}
 	if readString(t, pool, "SELECT count(*)::text FROM clinical_revisions WHERE entity='CLINICAL_SUMMARY' AND entity_id=1") != "1" {
 		t.Fatal("expected clinical revision recorded for patient_clinical_summaries")
+	}
+}
+
+func TestMigration21To22PreservesClinicalDataAndTemplates(t *testing.T) {
+	pool := fixture(t)
+	ctx := t.Context()
+	var major int
+	if err := pool.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::integer / 10000").Scan(&major); err != nil {
+		t.Fatal(err)
+	}
+	v21Catalog, err := catalogForVersionMajor(v21Version, major)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v21Checksum, err := schemaChecksumForVersion(v21Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, "SET LOCAL search_path = public, pg_catalog"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, Schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, migration021); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO public.clinic_entitlement_epoch(id,generation) VALUES(1,0)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO public.app_schema_state(id,backend,baseline_version,sql_sha256,catalog_sha256) VALUES(1,$1,$2,$3,$4)", Backend, v21Version, v21Checksum, v21Catalog); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	clinicalFixture(t, pool)
+	if _, err := pool.ExecContext(ctx, `
+		INSERT INTO clinical_calculation_definitions(id,code,name,short_name,category,category_label,description,evidence_reference,summary_formula,required_parameters,result_unit,is_system,display_order)
+		 VALUES(1,'imc','IMC','IMC','antropometria','Antropometría','Desc','Ref','Formula','["weightKg","heightCm"]','kg/m²',true,0);
+		INSERT INTO patient_calculation_logs(patient_id,user_id,encounter_id,calculation_code,calculation_name,input_snapshot,formatted_result,created_at)
+		 VALUES(1,'m1-owner',1,'imc','IMC','{}','20',now());
+		INSERT INTO patient_clinical_summaries(id,patient_id,workspace_id,specialty_context_id,author_user_id,label,diagnosis_text)
+		 VALUES(1,1,1,1,'m1-owner','Resumen','Diagnóstico');
+		UPDATE specialties SET navigation='["DASHBOARD","PATIENTS","CALCULATORS","WIZARD"]' WHERE id=1;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	beforePatients := readString(t, pool, "SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM patients p")
+	beforeEncounters := readString(t, pool, "SELECT jsonb_agg(to_jsonb(e) ORDER BY id)::text FROM clinical_encounters e")
+	beforeSummaries := readString(t, pool, "SELECT jsonb_agg(to_jsonb(s) ORDER BY id)::text FROM patient_clinical_summaries s")
+	beforeNav := readString(t, pool, "SELECT navigation::text FROM specialties WHERE id=1")
+
+	if err := ensureFixture(ctx, pool, nil); err != nil {
+		t.Fatalf("v21 -> v22 migration failed: %v", err)
+	}
+	if readString(t, pool, "SELECT baseline_version::text FROM app_schema_state WHERE id=1") != "22" {
+		t.Fatal("expected migrated schema version 22")
+	}
+	if beforePatients != readString(t, pool, "SELECT jsonb_agg(to_jsonb(p) ORDER BY id)::text FROM patients p") ||
+		beforeEncounters != readString(t, pool, "SELECT jsonb_agg(to_jsonb(e) ORDER BY id)::text FROM clinical_encounters e") ||
+		beforeSummaries != readString(t, pool, "SELECT jsonb_agg(to_jsonb(s) ORDER BY id)::text FROM patient_clinical_summaries s") ||
+		beforeNav != readString(t, pool, "SELECT navigation::text FROM specialties WHERE id=1") {
+		t.Fatal("v21 -> v22 migration modified existing clinical rows or template navigation")
+	}
+	for _, table := range []string{"clinical_calculation_definitions", "specialty_calculator_defaults", "doctor_calculator_preferences", "doctor_calculator_selections", "patient_calculation_logs"} {
+		if readString(t, pool, "SELECT (to_regclass('public."+table+"') IS NULL)::text") != "true" {
+			t.Fatalf("calculator table %s still exists after migration 22", table)
+		}
+	}
+	if err := ensureFixture(ctx, pool, nil); err != nil {
+		t.Fatalf("post-migration restart failed: %v", err)
 	}
 }
 

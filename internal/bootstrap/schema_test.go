@@ -86,14 +86,14 @@ func assertFixtureReady(t *testing.T, pool *pgxpool.Pool) {
 	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM vaccination_calendars").Scan(&calendars); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 63 || constraints != 85 || specialties == 0 || calendars != 1 {
+	if tables != 58 || constraints != 75 || specialties == 0 || calendars != 1 {
 		t.Fatalf("startup produced %d tables, %d foreign keys, %d specialties and %d calendars", tables, constraints, specialties, calendars)
 	}
 	var expected map[string][]json.RawMessage
 	if err := json.Unmarshal(seedJSON, &expected); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"specialties", "wizard_defaults", "chart_definitions", "clinical_calculation_definitions", "specialty_calculator_defaults", "vaccination_calendars", "vaccination_doses"} {
+	for _, name := range []string{"specialties", "wizard_defaults", "chart_definitions", "vaccination_calendars", "vaccination_doses"} {
 		var count int
 		if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM "+pgx.Identifier{name}.Sanitize()).Scan(&count); err != nil {
 			t.Fatal(err)
@@ -125,13 +125,13 @@ func TestEmptySchemaAndRestartPreserveData(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE chart_definitions SET title='Preserved custom title' WHERE id=(SELECT min(id) FROM chart_definitions)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE specialties SET display_name='Admin specialty' WHERE id=(SELECT min(id) FROM specialties); UPDATE clinical_calculation_definitions SET name='Admin calculator' WHERE id=(SELECT min(id) FROM clinical_calculation_definitions)"); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE specialties SET display_name='Admin specialty' WHERE id=(SELECT min(id) FROM specialties)"); err != nil {
 		t.Fatal(err)
 	}
 	catalogSnapshot := func() string {
 		t.Helper()
 		var result string
-		if err := pool.QueryRow(ctx, `SELECT jsonb_build_object('specialties',(SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM specialties s),'wizards',(SELECT jsonb_agg(to_jsonb(w) ORDER BY id) FROM wizard_defaults w),'calculators',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM clinical_calculation_definitions c),'charts',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM chart_definitions c),'state',(SELECT to_jsonb(s) FROM app_schema_state s))::text`).Scan(&result); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT jsonb_build_object('specialties',(SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM specialties s),'wizards',(SELECT jsonb_agg(to_jsonb(w) ORDER BY id) FROM wizard_defaults w),'charts',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM chart_definitions c),'state',(SELECT to_jsonb(s) FROM app_schema_state s))::text`).Scan(&result); err != nil {
 			t.Fatal(err)
 		}
 		return result

@@ -240,10 +240,6 @@ func (s *Store) Routes(mux *http.ServeMux) {
 			return value, 200, err
 		})
 	}
-	register(mux, "GET /api/doctorchart/workspace/ai-access", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
-		err := s.RequireFeature(r.Context(), api.User(r.Context()).UserID, "AI_ASSISTANT")
-		return nil, 204, err
-	})
 	register(mux, "GET /api/doctorchart/workspace/signatures", func(w http.ResponseWriter, r *http.Request) (any, int, error) {
 		items, err := s.ListSignatures(r.Context(), api.User(r.Context()).UserID)
 		return map[string]any{"items": items}, 200, err

@@ -20,9 +20,12 @@ var Schema string
 //go:embed migrations/021_clinical_summaries.sql
 var migration021 string
 
+//go:embed migrations/022_remove_calculators.sql
+var migration022 string
+
 // SchemaWithMigrations returns the immutable baseline concatenated with all incremental migrations.
 func SchemaWithMigrations() string {
-	return Schema + "\n" + migration021
+	return Schema + "\n" + migration021 + "\n" + migration022
 }
 
 const Backend = "doctorchart"
@@ -30,7 +33,8 @@ const LockNamespace = 17209
 const LockKey = 3
 const TemplateCatalogLockKey = 41001
 const baselineVersion = 20
-const currentVersion = 21
+const v21Version = 21
+const currentVersion = 22
 
 func digest(value string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(value, "\r\n", "\n"))))
@@ -40,8 +44,10 @@ func schemaChecksumForVersion(version int) (string, error) {
 	switch version {
 	case baselineVersion:
 		return digest(Schema), nil
-	case currentVersion:
+	case v21Version:
 		return digest(Schema + "\n-- migration:021_clinical_summaries.sql\n" + migration021), nil
+	case currentVersion:
+		return digest(Schema + "\n-- migration:021_clinical_summaries.sql\n" + migration021 + "\n-- migration:022_remove_calculators.sql\n" + migration022), nil
 	default:
 		return "", fmt.Errorf("unsupported schema version %d", version)
 	}
@@ -109,6 +115,9 @@ func Ensure(ctx context.Context, pool *pgxpool.Pool, seed func(context.Context, 
 		if _, err = tx.Exec(ctx, migration021); err != nil {
 			return fmt.Errorf("apply %s migration 21: %w", Backend, err)
 		}
+		if _, err = tx.Exec(ctx, migration022); err != nil {
+			return fmt.Errorf("apply %s migration 22: %w", Backend, err)
+		}
 	}
 
 	if err = validateCatalog(ctx, tx, expected); err != nil {
@@ -157,6 +166,29 @@ func ensureExistingOrMigrate(ctx context.Context, tx pgx.Tx, major int, targetCh
 	if version == currentVersion {
 		return validateMarkerVersion(ctx, tx, currentVersion, targetChecksum, targetCatalog)
 	}
+	if version == v21Version {
+		v21Checksum, err := schemaChecksumForVersion(v21Version)
+		if err != nil {
+			return err
+		}
+		v21Catalog, err := catalogForVersionMajor(v21Version, major)
+		if err != nil {
+			return err
+		}
+		if sqlHash != v21Checksum || catalogHash != v21Catalog {
+			return fmt.Errorf("%s incompatible baseline identity/version/checksum; requires an empty database or the consolidated baseline", Backend)
+		}
+		if err := validateCatalog(ctx, tx, v21Catalog); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, migration022); err != nil {
+			return fmt.Errorf("apply %s migration 22: %w", Backend, err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE public.app_schema_state SET baseline_version=$1,sql_sha256=$2,catalog_sha256=$3 WHERE id=1", currentVersion, targetChecksum, targetCatalog); err != nil {
+			return fmt.Errorf("update %s schema state: %w", Backend, err)
+		}
+		return nil
+	}
 	if version == baselineVersion {
 		baseChecksum, err := schemaChecksumForVersion(baselineVersion)
 		if err != nil {
@@ -174,6 +206,9 @@ func ensureExistingOrMigrate(ctx context.Context, tx pgx.Tx, major int, targetCh
 		}
 		if _, err := tx.Exec(ctx, migration021); err != nil {
 			return fmt.Errorf("apply %s migration 21: %w", Backend, err)
+		}
+		if _, err := tx.Exec(ctx, migration022); err != nil {
+			return fmt.Errorf("apply %s migration 22: %w", Backend, err)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE public.app_schema_state SET baseline_version=$1,sql_sha256=$2,catalog_sha256=$3 WHERE id=1", currentVersion, targetChecksum, targetCatalog); err != nil {
 			return fmt.Errorf("update %s schema state: %w", Backend, err)

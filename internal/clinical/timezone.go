@@ -28,6 +28,3 @@ func (s *Service) documentZone(name string) *time.Location {
 	return time.UTC
 }
 
-func (s *Service) calculateForZone(ctx context.Context, code string, input map[string]any, now time.Time) (calculationResult, error) {
-	return s.calculateInZone(code, input, now, s.viewZone(ctx))
-}

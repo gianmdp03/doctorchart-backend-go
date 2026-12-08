@@ -32,7 +32,6 @@ type Service struct {
 	zone        *time.Location
 	growth      *growth.References
 	preterm     *growth.PretermReferences
-	calculators map[string]calculatorMetadata
 	files       *storage.Store
 	exports     chan struct{}
 	pdfCache    *pdfCache
@@ -52,10 +51,6 @@ func New(pool *pgxpool.Pool, workspaces *workspace.Store, forms *wizard.Validato
 	if err != nil {
 		return nil, err
 	}
-	calculators := map[string]calculatorMetadata{}
-	if err := json.Unmarshal(calculatorJSON, &calculators); err != nil {
-		return nil, err
-	}
 	return &Service{
 		pool:        pool,
 		workspaces:  workspaces,
@@ -64,7 +59,6 @@ func New(pool *pgxpool.Pool, workspaces *workspace.Store, forms *wizard.Validato
 		zone:        zone,
 		growth:      growth,
 		preterm:     preterm,
-		calculators: calculators,
 		files:       files,
 		exports:     make(chan struct{}, 2),
 		pdfCache:    newPDFCache(pdfCacheMaxEntries, pdfCacheMaxBytes, pdfCacheTTL),

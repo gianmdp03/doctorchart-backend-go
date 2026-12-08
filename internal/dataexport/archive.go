@@ -520,7 +520,6 @@ var sectionTitles = map[string]string{
 	"consultas-whatsapp": "Consultas por WhatsApp",
 	"resumenes-hc":       "Resúmenes de historia clínica",
 	"especialidades":     "Especialidades, wizards y borradores",
-	"calculos":           "Cálculos",
 	"auditoria-accesos":  "Auditoría de accesos",
 }
 

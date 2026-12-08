@@ -34,9 +34,11 @@ func TestExportSchemaCoverage(t *testing.T) {
 		staff_email_recovery staff_invitations staff_rate_windows staff_sessions study_file_deletions`)
 
 	tablePattern := regexp.MustCompile(`(?ms)^CREATE TABLE public\.(\w+) \(\r?\n(.*?)^\);`)
+	dropTablePattern := regexp.MustCompile(`(?im)^DROP TABLE (?:IF EXISTS )?public\.(\w+)\b`)
 	columnPattern := regexp.MustCompile(`(?m)^ +(\w+) +\w+`)
+	schemaSQL := db.SchemaWithMigrations()
 	tables := make(map[string][]string)
-	for _, matches := range tablePattern.FindAllStringSubmatch(db.SchemaWithMigrations(), -1) {
+	for _, matches := range tablePattern.FindAllStringSubmatch(schemaSQL, -1) {
 		table, definition := matches[1], matches[2]
 		for _, column := range columnPattern.FindAllStringSubmatch(definition, -1) {
 			switch column[1] {
@@ -45,6 +47,9 @@ func TestExportSchemaCoverage(t *testing.T) {
 				tables[table] = append(tables[table], column[1])
 			}
 		}
+	}
+	for _, matches := range dropTablePattern.FindAllStringSubmatch(schemaSQL, -1) {
+		delete(tables, matches[1])
 	}
 	for _, table := range otherHandling {
 		if _, ok := tables[table]; !ok {

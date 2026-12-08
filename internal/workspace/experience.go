@@ -9,7 +9,7 @@ import (
 	"slices"
 )
 
-var navigation = []string{"DASHBOARD", "PATIENTS", "CALCULATORS", "VACCINATION", "WIZARD"}
+var navigation = []string{"DASHBOARD", "PATIENTS", "VACCINATION", "WIZARD"}
 var tabs = []string{"SUMMARY", "ENCOUNTERS", "VACCINATION", "GROWTH", "PRESCRIPTIONS", "STUDIES"}
 var actions = []string{"EDIT_PATIENT", "NEW_ENCOUNTER", "VIEW_GROWTH", "PRINT_DOCUMENT"}
 
@@ -63,6 +63,19 @@ func (s *Store) Experience(ctx context.Context, id int64) (Experience, error) {
 	return result, err
 }
 
+func filterNavigation(items []string) []string {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if item != "CALCULATORS" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 func draftExperience(ctx context.Context, tx pgx.Tx, specialty Specialty) (Experience, error) {
 	result := specialty.experience()
 	var raw []byte
@@ -72,6 +85,7 @@ func draftExperience(ctx context.Context, tx pgx.Tx, specialty Specialty) (Exper
 	}
 	if err == nil && len(raw) > 0 {
 		err = json.Unmarshal(raw, &result)
+		result.Navigation = filterNavigation(result.Navigation)
 	}
 	return result, err
 }

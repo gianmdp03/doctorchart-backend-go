@@ -233,8 +233,6 @@ func TestPatientContextDatabaseOwnershipAndImmutability(t *testing.T) {
 	}
 	reject("UPDATE doctor_specialty_contexts SET specialty_id=3 WHERE workspace_id=1")
 	reject("UPDATE clinical_encounters SET specialty_id=3 WHERE id=1")
-	reject("INSERT INTO patient_calculation_logs(patient_id,user_id,encounter_id,calculation_code,calculation_name,input_snapshot,formatted_result,created_at) VALUES(2,'m1-other',1,'fixture','Synthetic','{}','Synthetic',now())")
-	reject("INSERT INTO patient_calculation_logs(patient_id,user_id,calculation_code,calculation_name,input_snapshot,formatted_result,created_at) VALUES(1,'m1-other','fixture','Synthetic','{}','Synthetic',now())")
 	// No new deletion cascades: existing historical children still prevent raw deletion.
 	reject("DELETE FROM patients WHERE id=1")
 }

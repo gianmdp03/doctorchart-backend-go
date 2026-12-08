@@ -24,8 +24,6 @@ func TestClinicalRLSWithoutQueryFilters(t *testing.T) {
 		 form_values,formula_context,formula_results,workspace_id,specialty_context_id,national_id)
 		 VALUES(3,'Second context','2000-01-01','m1-owner',0,0,now(),'{}','{}','{}','{}',1,3,'12345678');
 		UPDATE patients SET national_id='12345678' WHERE id=1;
-		INSERT INTO patient_calculation_logs(patient_id,user_id,encounter_id,calculation_code,calculation_name,input_snapshot,formatted_result,created_at)
-		 VALUES(1,'m1-owner',1,'fixture','Fixture','{}','Synthetic',now());
 		INSERT INTO patient_whatsapp_consultations(id,patient_id,workspace_id,specialty_context_id,author_user_id,consulted_at,content)
 		 VALUES(1,1,1,1,'m1-owner',now(),'Consulta WhatsApp fixture');
 		INSERT INTO patient_clinical_summaries(id,patient_id,workspace_id,specialty_context_id,author_user_id,label,diagnosis_text)
@@ -112,7 +110,7 @@ func TestClinicalRLSWithoutQueryFilters(t *testing.T) {
 			t.Fatalf("%s without WHERE: got %d want %d: %v", table, got, expected, err)
 		}
 	}
-	tables := []string{"patients", "clinical_encounters", "patient_calculation_logs", "patient_medical_studies",
+	tables := []string{"patients", "clinical_encounters", "patient_medical_studies",
 		"patient_prescription_records", "patient_vaccinations", "patient_whatsapp_consultations", "patient_clinical_summaries", "prescription_diagnostic_orders", "prescription_medications"}
 	for _, table := range tables {
 		count(conn, table, 0)

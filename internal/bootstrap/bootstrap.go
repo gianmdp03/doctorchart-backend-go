@@ -77,7 +77,6 @@ func seed(ctx context.Context, tx pgx.Tx, validator *wizard.Validator) error {
 			return err
 		}
 		specialtyIDs := map[string]int64{}
-		calculatorIDs := map[string]int64{}
 		if count > 0 {
 			if err := tx.QueryRow(ctx, "SELECT count(*) FROM specialties s JOIN wizard_defaults w ON w.specialty_id=s.id WHERE s.active=true AND w.published_definition IS NOT NULL AND w.published_version>0").Scan(&count); err != nil {
 				return err
@@ -172,42 +171,9 @@ func seed(ctx context.Context, tx pgx.Tx, validator *wizard.Validator) error {
 				}
 			}
 		}
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM clinical_calculation_definitions").Scan(&count); err != nil {
-			return err
-		}
-		if count > 0 {
-			return nil
-		}
-		for _, row := range seeds["clinical_calculation_definitions"] {
-			id, err := insert(ctx, tx, "clinical_calculation_definitions", []string{"code", "name", "short_name", "category", "category_label", "description", "evidence_reference", "summary_formula", "required_parameters", "result_unit", "is_system", "display_order"}, row)
-			if err != nil {
-				return err
-			}
-			calculatorIDs[fmt.Sprint(row["id"])] = id
-		}
-		for _, row := range seeds["specialty_calculator_defaults"] {
-			oldSpecialty := fmt.Sprint(row["specialty_id"])
-			id := specialtyIDs[oldSpecialty]
-			if id == 0 {
-				var code any
-				for _, specialty := range seeds["specialties"] {
-					if fmt.Sprint(specialty["id"]) == oldSpecialty {
-						code = specialty["code"]
-					}
-				}
-				if err := tx.QueryRow(ctx, "SELECT id FROM specialties WHERE code=$1", code).Scan(&id); err != nil {
-					return errors.New("Unknown specialty seed")
-				}
-			}
-			row["specialty_id"] = id
-			row["calculator_id"] = calculatorIDs[fmt.Sprint(row["calculator_id"])]
-			if _, err := insert(ctx, tx, "specialty_calculator_defaults", []string{"specialty_id", "calculator_id", "position"}, row); err != nil {
-				return err
-			}
-		}
 		return nil
 	}(); err != nil {
-		return fmt.Errorf("initialize specialty/chart/calculator catalogs: %w", err)
+		return fmt.Errorf("initialize specialty/chart catalogs: %w", err)
 	}
 	return func() error {
 		calendar := seeds["vaccination_calendars"][0]

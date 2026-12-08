@@ -128,7 +128,7 @@ func TestSpecialtyContextLifecycleAndOwnership(t *testing.T) {
 			}
 			// A personal module choice must not change defaults or another doctor's draft.
 			modules := draft["modulesConfig"].(map[string]any)
-			modules["AI_ASSISTANT"] = modules["AI_ASSISTANT"] != true
+			modules["MEDICATION_CATALOG"] = modules["MEDICATION_CATALOG"] != true
 			saved, err := s.Edit(ctx, "owner", "draft", map[string]any{"specialtyContextId": number(a.ContextID), "expectedVersion": number(a.Version), "definition": draft, "currentStepKey": a.Step})
 			if err != nil {
 				t.Fatal(err)

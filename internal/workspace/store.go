@@ -18,11 +18,10 @@ import (
 )
 
 type Store struct {
-	pool                *pgxpool.Pool
-	validator           *wizard.Validator
-	reviews             ReviewAuthority
-	logoConverter       LogoConverter
-	calculatorsDisabled bool
+	pool          *pgxpool.Pool
+	validator     *wizard.Validator
+	reviews       ReviewAuthority
+	logoConverter LogoConverter
 }
 
 func New(pool *pgxpool.Pool, validator *wizard.Validator) *Store {
@@ -36,11 +35,6 @@ func (s *Store) WithReviewAuthority(authority ReviewAuthority) *Store {
 
 func (s *Store) WithLogoConverter(converter LogoConverter) *Store {
 	s.logoConverter = converter
-	return s
-}
-
-func (s *Store) SetCalculatorsEnabled(enabled bool) *Store {
-	s.calculatorsDisabled = !enabled
 	return s
 }
 
@@ -73,7 +67,7 @@ type Experience struct {
 }
 
 func (s Specialty) experience() Experience {
-	return Experience{s.ID, s.Version, s.Navigation, s.Tabs, s.Actions}
+	return Experience{s.ID, s.Version, filterNavigation(s.Navigation), s.Tabs, s.Actions}
 }
 
 type Default struct {
@@ -295,15 +289,6 @@ func (s *Store) Setup(ctx context.Context, userID string) (*Setup, error) {
 			return err
 		}
 		if w != nil {
-			if s.calculatorsDisabled && len(w.Experience.Navigation) > 0 {
-				filtered := make([]string, 0, len(w.Experience.Navigation))
-				for _, item := range w.Experience.Navigation {
-					if item != "CALCULATORS" {
-						filtered = append(filtered, item)
-					}
-				}
-				w.Experience.Navigation = filtered
-			}
 			result = &w.Setup
 		}
 		return nil
@@ -400,9 +385,6 @@ func saveWorkspace(ctx context.Context, tx pgx.Tx, w *workspace) error {
 }
 
 func (s *Store) RequireFeature(ctx context.Context, userID, feature string) error {
-	if feature == "CALCULATORS" && s.calculatorsDisabled {
-		return api.Failure(403, "FEATURE_UNAVAILABLE", "Esta función no está habilitada en tu configuración clínica.")
-	}
 	return s.transaction(ctx, true, func(tx pgx.Tx) error {
 		w, err := readWorkspace(ctx, tx, userID)
 		if err != nil {
@@ -438,9 +420,6 @@ func (s *Store) Effective(ctx context.Context, tx pgx.Tx, userID string, expecte
 	return &w.Setup, nil
 }
 func (s *Store) Feature(ctx context.Context, tx pgx.Tx, userID, feature string) error {
-	if feature == "CALCULATORS" && s.calculatorsDisabled {
-		return api.Failure(403, "FEATURE_UNAVAILABLE", "Esta función no está habilitada en tu configuración clínica.")
-	}
 	w, err := readWorkspace(ctx, tx, userID)
 	if err != nil {
 		return err
@@ -458,12 +437,10 @@ func featureEnabled(w *workspace, feature string) error {
 	modules, _ := definition["modulesConfig"].(map[string]any)
 	enabled := false
 	switch feature {
-	case "AI_ASSISTANT", "MEDICATION_CATALOG":
+	case "MEDICATION_CATALOG":
 		enabled = modules[feature] == true
 	case "GROWTH":
 		enabled = slices.Contains(w.Experience.Tabs, "GROWTH") && modules["GROWTH_CHARTS"] == true
-	case "CALCULATORS":
-		enabled = slices.Contains(w.Experience.Navigation, "CALCULATORS")
 	case "VACCINATION_CALENDAR":
 		enabled = slices.Contains(w.Experience.Navigation, "VACCINATION")
 	case "PATIENT_VACCINATION":

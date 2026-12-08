@@ -22,7 +22,7 @@ import (
 	"github.com/syntah/doctorchart-backend-go/internal/workspace"
 )
 
-func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
+func TestBaseline16CopyApplication(t *testing.T) {
 	source, target := db.BaselineCopyFixture(t)
 	ctx := t.Context()
 	raw, err := os.ReadFile("../internal/bootstrap/seed.json")
@@ -47,7 +47,7 @@ func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := source.Exec(ctx, `UPDATE specialties SET display_name='Renamed after booking',
-		navigation='["CALCULATORS"]', patient_record_tabs='["STUDIES","PRESCRIPTIONS"]',
+		navigation='["PATIENTS"]', patient_record_tabs='["STUDIES","PRESCRIPTIONS"]',
 		patient_record_actions='["EDIT_PATIENT","PRINT_DOCUMENT","NEW_ENCOUNTER"]' WHERE id=1`); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,6 @@ func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
 	service.EncounterRoutes(mux)
 	service.StudyRoutes(mux)
 	service.PrintRoutes(mux)
-	service.CalculatorRoutes(mux)
 	clinics.NewWithBookings(app, nil, true, true).Routes(mux)
 	handler := api.Gateway("copy-fixture", api.Dispatch(mux))
 	call := func(method, path, owner, contextID, body string, expected int) *httptest.ResponseRecorder {
@@ -138,7 +137,6 @@ func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
 	const currentFile = "/patients/1/studies/1/file"
 	const archivedFile = "/patients/1/revisions/studies/1/file"
 	const history = "/patients/1/revisions"
-	const calculations = history + "/calculations"
 	call("GET", "/patients/1", owner, "1", "", 200)
 	call("GET", "/patients/1/prescriptions/1/print", owner, "1", "", 200)
 	if active := call("GET", currentFile, owner, "1", "", 200); !bytes.Equal(active.Body.Bytes(), file.Bytes()) {
@@ -163,9 +161,6 @@ func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
 	if !strings.Contains(before.Body.String(), "Legacy visit") {
 		t.Fatal("previous clinical snapshot is unreadable")
 	}
-	if archived := call("GET", calculations, owner, "1", "", 200); !strings.Contains(archived.Body.String(), `"items":[]`) {
-		t.Fatal("active calculation leaked into archive")
-	}
 	call("PUT", "/encounters/1", owner, "1", `{"expectedVersion":2,"consultationType":"FIRST_VISIT",
 		"values":{"chiefComplaint":"Corrected visit","weightKg":20,"heightCm":100},"reason":"Synthetic correction"}`, 200)
 	if revisions := call("GET", history, owner, "1", "", 200); !strings.Contains(revisions.Body.String(), `"firstRecorded":true`) ||
@@ -174,21 +169,6 @@ func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
 	}
 	call("DELETE", "/encounters/1", owner, "1", `{"expectedVersion":3,"reason":"Synthetic annulment"}`, 204)
 	call("GET", "/encounters/1", owner, "1", "", 404)
-	archived := call("GET", calculations+"?encounterId=1", owner, "1", "", 200)
-	if !strings.Contains(archived.Body.String(), "Original calculation") {
-		t.Fatal("calculation disappeared after encounter annulment")
-	}
-	call("GET", calculations, owner, "3", "", 404)
-	call("GET", calculations, "m1-other", "2", "", 404)
-	call("GET", calculations, "", "1", "", 401)
-
-	if _, err := target.Exec(ctx, `UPDATE specialties SET navigation='["PATIENTS"]' WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
-	call("GET", calculations, owner, "1", "", 403)
-	if _, err := target.Exec(ctx, `UPDATE specialties SET navigation='["CALCULATORS"]' WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
 	call("DELETE", "/patients/1", owner, "1", `{"expectedVersion":4,"reason":"Synthetic withdrawal"}`, 204)
 	call("GET", currentFile, owner, "1", "", 404)
 	if previous := call("GET", archivedFile, owner, "1", "", 200); !bytes.Equal(previous.Body.Bytes(), file.Bytes()) {
@@ -196,7 +176,4 @@ func TestBaseline16CopyApplicationAndArchivedCalculations(t *testing.T) {
 	}
 	call("GET", archivedFile, owner, "3", "", 404)
 	call("GET", "/bookings/1", owner, "", "", 200)
-	if !strings.Contains(call("GET", calculations, owner, "1", "", 200).Body.String(), "Original calculation") {
-		t.Fatal("calculation disappeared after patient annulment")
-	}
 }

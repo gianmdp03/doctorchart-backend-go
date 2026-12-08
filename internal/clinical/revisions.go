@@ -178,7 +178,6 @@ func readArchivedPatient(ctx context.Context, tx pgx.Tx, user string, id int64) 
 
 func (s *Service) revisionRoutes(mux *http.ServeMux) {
 	s.handle(mux, "GET /api/doctorchart/patients/{patientId}/revisions/studies/{studyId}/file", s.archivedStudyFile)
-	s.handle(mux, "GET /api/doctorchart/patients/{id}/revisions/calculations", s.archivedCalculations)
 	s.handle(mux, "GET /api/doctorchart/patients/archived", func(w http.ResponseWriter, r *http.Request) {
 		before, err := revisionCursor(r)
 		page := revisionPage[archivedPatient]{Items: []archivedPatient{}}
@@ -225,8 +224,7 @@ func (s *Service) revisionRoutes(mux *http.ServeMux) {
 		ctx := r.Context()
 		user := api.User(ctx).UserID
 		result := struct {
-			Patient             archivedPatient `json:"patient"`
-			CalculationsEnabled bool            `json:"calculationsEnabled"`
+			Patient archivedPatient `json:"patient"`
 			revisionPage[revisionItem]
 		}{revisionPage: revisionPage[revisionItem]{Items: []revisionItem{}}}
 		err = s.transaction(ctx, true, func(tx pgx.Tx) error {
@@ -235,7 +233,6 @@ func (s *Service) revisionRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			result.CalculationsEnabled = s.workspaces.Feature(ctx, tx, user, "CALCULATORS") == nil
 			entities := []string{"PATIENT", "ENCOUNTER", "WHATSAPP_CONSULTATION", "CLINICAL_SUMMARY"}
 			for _, item := range []struct{ entity, feature string }{
 				{"STUDY", "STUDIES"}, {"PRESCRIPTION", "PRESCRIPTIONS"}, {"VACCINATION", "PATIENT_VACCINATION"},
@@ -286,56 +283,6 @@ func (s *Service) revisionRoutes(mux *http.ServeMux) {
 		})
 		clinicalReply(w, result, err, 200)
 	})
-}
-
-func (s *Service) archivedCalculations(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		api.WriteError(w, err)
-		return
-	}
-	before, err := revisionCursor(r)
-	if err != nil {
-		api.WriteError(w, err)
-		return
-	}
-	encounterID, err := revisionEncounter(r)
-	if err != nil {
-		api.WriteError(w, err)
-		return
-	}
-	ctx := r.Context()
-	user := api.User(ctx).UserID
-	page := revisionPage[calculationLog]{Items: []calculationLog{}}
-	err = s.transaction(ctx, true, func(tx pgx.Tx) error {
-		if _, err := readArchivedPatient(ctx, tx, user, id); err != nil {
-			return err
-		}
-		if err := s.workspaces.Feature(ctx, tx, user, "CALCULATORS"); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, "SELECT "+calculationLogColumns+`
-			FROM patient_calculation_logs l JOIN patients p ON p.id=l.patient_id
-			LEFT JOIN clinical_encounters e ON e.id=l.encounter_id AND e.patient_id=p.id
-			WHERE p.id=$1 AND p.user_id=$2 AND p.specialty_context_id=$3 AND l.user_id=$2
-			  AND (p.annulled_at IS NOT NULL OR e.annulled_at IS NOT NULL)
-			  AND ($4::bigint=0 OR l.id<$4) AND ($5::bigint=0 OR l.encounter_id=$5)
-			ORDER BY l.id DESC LIMIT $6`, id, user, api.SpecialtyContextID(ctx), before, encounterID, revisionPageSize+1)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			calculation, err := scanCalculationLog(rows)
-			if err != nil {
-				return err
-			}
-			page.Items = append(page.Items, calculation)
-		}
-		page.Items, page.NextBefore = paginateCursor(page.Items, revisionPageSize, func(c calculationLog) int64 { return c.ID })
-		return rows.Err()
-	})
-	clinicalReply(w, page, err, 200)
 }
 
 func (s *Service) archivedStudyFile(w http.ResponseWriter, r *http.Request) {
