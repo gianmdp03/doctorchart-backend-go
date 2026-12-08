@@ -137,3 +137,30 @@ func TestInvalidationDuringFetchDoesNotRepopulateOldCache(t *testing.T) {
 		t.Fatal("invalidated fetch cached")
 	}
 }
+
+func TestWithSigningSecretPreservedAcrossChainAndEnforcesIndependentSignature(t *testing.T) {
+	body := []byte(`{"ownerId":"owner"}`)
+	sign := func(key string) string {
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write(body)
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+
+	fallback := NewEntitlements(nil, "http://127.0.0.1:8081", "internal-secret").WithPlanPolicy()
+	if !fallback.verifySignature(body, sign("internal-secret")) {
+		t.Fatal("fallback signature with internal secret should verify when no signing secret is set")
+	}
+
+	dedicated := NewEntitlements(nil, "http://127.0.0.1:8081", "internal-secret").
+		WithSigningSecret("dedicated-signing-secret").
+		WithPlanPolicy()
+	if dedicated.effectiveSigningSecret() != "dedicated-signing-secret" {
+		t.Fatalf("WithPlanPolicy dropped signingSecret: got %q", dedicated.effectiveSigningSecret())
+	}
+	if dedicated.verifySignature(body, sign("internal-secret")) {
+		t.Fatal("signature produced with internal secret must fail when dedicated signing secret is set")
+	}
+	if !dedicated.verifySignature(body, sign("dedicated-signing-secret")) {
+		t.Fatal("signature produced with dedicated signing secret failed verification")
+	}
+}

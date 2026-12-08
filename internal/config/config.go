@@ -25,9 +25,11 @@ type Config struct {
 	TLSPort               string
 	DatabaseURL           string
 	MediaDatabaseURL      string
-	GatewaySecret         string
-	BillingSecret         string
-	BillingURL            string
+	GatewaySecret             string
+	BillingSecret             string
+	EntitlementsSigningSecret string
+	LimitsWebhookSecret       string
+	BillingURL                string
 	SchedulesEnabled      bool
 	BookingsEnabled       bool
 	StaffEnabled          bool
@@ -77,6 +79,8 @@ func Load() (Config, error) {
 		values[item[0]] = get(item[0], item[1], item[2])
 	}
 	c := Config{Port: values["server.port"], GatewaySecret: values["app.security.gateway-secret"], BillingSecret: values["services.billing.shared-secret"], BillingURL: values["services.billing.url"]}
+	c.EntitlementsSigningSecret = get("doctorchart.entitlements-signing-secret", "DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", "")
+	c.LimitsWebhookSecret = get("services.doctorchart.limits-webhook-secret", "SERVICES_DOCTORCHART_LIMITS_WEBHOOK_SECRET", "")
 	c.TLSCertFile = get("server.tls.cert-file", "DOCTORCHART_TLS_CERT_FILE", "")
 	c.TLSKeyFile = get("server.tls.key-file", "DOCTORCHART_TLS_KEY_FILE", "")
 	c.TLSPort = get("server.tls.port", "DOCTORCHART_TLS_PORT", "")
@@ -175,6 +179,23 @@ func Load() (Config, error) {
 	if c.Storage.Converter.APIKey != "" && (c.Storage.Converter.APIKey == c.GatewaySecret || c.Storage.Converter.APIKey == c.BillingSecret) {
 		return c, errors.New("Configuración inválida: IMAGE_CONVERTER_API_KEY debe ser independiente de Gateway y Billing.")
 	}
+	for _, opt := range []struct{ name, value string }{
+		{"DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", c.EntitlementsSigningSecret},
+		{"SERVICES_DOCTORCHART_LIMITS_WEBHOOK_SECRET", c.LimitsWebhookSecret},
+	} {
+		if strings.TrimSpace(opt.value) == "" {
+			continue
+		}
+		if err := validateSharedSecret(opt.name, opt.value); err != nil {
+			return c, err
+		}
+		if opt.value == c.GatewaySecret || (c.Storage.Converter.APIKey != "" && opt.value == c.Storage.Converter.APIKey) {
+			return c, fmt.Errorf("Configuración inválida: %s debe ser independiente de Gateway y Converter.", opt.name)
+		}
+	}
+	if strings.TrimSpace(c.EntitlementsSigningSecret) != "" && c.EntitlementsSigningSecret == c.BillingSecret {
+		return c, errors.New("Configuración inválida: DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET debe ser distinto de SERVICES_BILLING_SHARED_SECRET.")
+	}
 	for _, key := range []string{"DATABASE_URL", "services.billing.url"} {
 		if api.JavaBlank(values[key]) {
 			return c, fmt.Errorf("Configuración inválida: %s es obligatorio.", key)
@@ -205,4 +226,22 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("Configuración inválida: services.billing.url debe ser una URL HTTP(S) sin credenciales, parámetros ni fragmentos.")
 	}
 	return c, nil
+}
+
+// EffectiveEntitlementsSigningSecret returns the dedicated HMAC verification
+// key when configured, or falls back to BillingSecret.
+func (c Config) EffectiveEntitlementsSigningSecret() string {
+	if strings.TrimSpace(c.EntitlementsSigningSecret) != "" {
+		return c.EntitlementsSigningSecret
+	}
+	return c.BillingSecret
+}
+
+// EffectiveLimitsWebhookSecret returns the dedicated limits-invalidation webhook
+// secret when configured, or falls back to BillingSecret.
+func (c Config) EffectiveLimitsWebhookSecret() string {
+	if strings.TrimSpace(c.LimitsWebhookSecret) != "" {
+		return c.LimitsWebhookSecret
+	}
+	return c.BillingSecret
 }

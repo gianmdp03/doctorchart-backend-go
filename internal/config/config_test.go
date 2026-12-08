@@ -153,3 +153,59 @@ func TestLegacyDatabaseSettingsDoNotConfigurePostgreSQL(t *testing.T) {
 		t.Fatal("CALCULATORS_ENABLED must default to false")
 	}
 }
+
+func TestDedicatedDoctorChartSecretsAndFallbacks(t *testing.T) {
+	t.Chdir(t.TempDir())
+	gateway := strings.Repeat("g", 64)
+	billing := strings.Repeat("b", 64)
+	signing := strings.Repeat("s", 64)
+	webhook := strings.Repeat("w", 64)
+
+	t.Setenv("DATABASE_URL", "postgres://fixture:fixture@localhost:5432/fixture")
+	t.Setenv("SERVICES_BILLING_URL", "http://localhost:18999")
+	t.Setenv("GATEWAY_SHARED_SECRET", gateway)
+	t.Setenv("SERVICES_BILLING_SHARED_SECRET", billing)
+	t.Setenv("DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", "")
+	t.Setenv("SERVICES_DOCTORCHART_LIMITS_WEBHOOK_SECRET", "")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected fallback error: %v", err)
+	}
+	if c.EffectiveEntitlementsSigningSecret() != billing || c.EffectiveLimitsWebhookSecret() != billing {
+		t.Fatal("unset optional secrets must fall back to BillingSecret")
+	}
+
+	t.Setenv("DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", signing)
+	t.Setenv("SERVICES_DOCTORCHART_LIMITS_WEBHOOK_SECRET", webhook)
+	c, err = Load()
+	if err != nil {
+		t.Fatalf("unexpected dedicated secrets error: %v", err)
+	}
+	if c.EffectiveEntitlementsSigningSecret() != signing || c.EffectiveLimitsWebhookSecret() != webhook {
+		t.Fatal("dedicated secrets must override fallback")
+	}
+
+	t.Setenv("DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", billing)
+	if _, err := Load(); err == nil {
+		t.Fatal("signing secret equal to billing secret must be rejected")
+	}
+	t.Setenv("DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", gateway)
+	if _, err := Load(); err == nil {
+		t.Fatal("signing secret equal to gateway secret must be rejected")
+	}
+	t.Setenv("DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("short signing secret must be rejected")
+	}
+
+	t.Setenv("DOCTORCHART_ENTITLEMENTS_SIGNING_SECRET", signing)
+	t.Setenv("SERVICES_DOCTORCHART_LIMITS_WEBHOOK_SECRET", gateway)
+	if _, err := Load(); err == nil {
+		t.Fatal("webhook secret equal to gateway secret must be rejected")
+	}
+	t.Setenv("SERVICES_DOCTORCHART_LIMITS_WEBHOOK_SECRET", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("short webhook secret must be rejected")
+	}
+}

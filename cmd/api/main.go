@@ -92,11 +92,11 @@ func run() error {
 		files.SetCatalog(mediaDB)
 	}
 	rules := billing.New(c.BillingURL)
-	entitlements := billing.NewEntitlements(pool, c.BillingURL, c.BillingSecret).WithPlanPolicy()
+	entitlements := billing.NewEntitlements(pool, c.BillingURL, c.BillingSecret).WithSigningSecret(c.EffectiveEntitlementsSigningSecret()).WithPlanPolicy()
 	rules.SetInvalidator(entitlements.Invalidate)
 	rules.Load(startup)
 	mux := http.NewServeMux()
-	api.BaseRoutes(mux, rules, c.BillingSecret, func(ctx context.Context) error {
+	api.BaseRoutes(mux, rules, c.EffectiveLimitsWebhookSecret(), func(ctx context.Context) error {
 		if err := pool.Ping(ctx); err != nil {
 			return errors.New("PostgreSQL is unavailable")
 		}

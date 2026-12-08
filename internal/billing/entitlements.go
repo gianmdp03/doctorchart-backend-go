@@ -55,15 +55,16 @@ func (s Snapshot) AllowsTeleconsultation() bool {
 // Memory holds only signed, bounded leases. PostgreSQL fences invalidation
 // across instances and requests already in flight. Restart means empty cache.
 type Entitlements struct {
-	v4           bool
-	v3           bool
-	v2           bool
-	pool         *pgxpool.Pool
-	base, secret string
-	client       *http.Client
-	mu           sync.Mutex
-	cache        map[string]Snapshot
-	now          func() time.Time
+	v4            bool
+	v3            bool
+	v2            bool
+	pool          *pgxpool.Pool
+	base, secret  string
+	signingSecret string
+	client        *http.Client
+	mu            sync.Mutex
+	cache         map[string]Snapshot
+	now           func() time.Time
 }
 
 func NewEntitlements(pool *pgxpool.Pool, base, secret string) *Entitlements {
@@ -139,10 +140,7 @@ func (e *Entitlements) Resolve(ctx context.Context, owner string) (Snapshot, err
 	if err != nil || len(body) > 16384 {
 		return Snapshot{}, ErrEntitlementsUnavailable
 	}
-	signature, err := hex.DecodeString(response.Header.Get("X-Entitlements-Signature"))
-	mac := hmac.New(sha256.New, []byte(e.secret))
-	mac.Write(body)
-	if err != nil || !hmac.Equal(signature, mac.Sum(nil)) {
+	if !e.verifySignature(body, response.Header.Get("X-Entitlements-Signature")) {
 		return Snapshot{}, ErrEntitlementsUnavailable
 	}
 	var snapshot Snapshot
@@ -232,12 +230,37 @@ func (e *Entitlements) Invalidate(ctx context.Context) error {
 	return nil
 }
 
+// WithSigningSecret sets a dedicated HMAC verification key for entitlement
+// responses so signature verification is independent from X-Internal-Secret.
+func (e *Entitlements) WithSigningSecret(secret string) *Entitlements {
+	e.signingSecret = secret
+	return e
+}
+
+func (e *Entitlements) effectiveSigningSecret() string {
+	if strings.TrimSpace(e.signingSecret) != "" {
+		return e.signingSecret
+	}
+	return e.secret
+}
+
+func (e *Entitlements) verifySignature(body []byte, header string) bool {
+	signature, err := hex.DecodeString(header)
+	if err != nil {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(e.effectiveSigningSecret()))
+	mac.Write(body)
+	return hmac.Equal(signature, mac.Sum(nil))
+}
+
 // PublicBookings uses a separate signed v2 lease cache; v1 remains strict/legacy compatible.
 func (e *Entitlements) PublicBookings() *Entitlements {
 	if e.v4 {
 		return e
 	}
 	next := NewEntitlements(e.pool, e.base, e.secret)
+	next.signingSecret = e.signingSecret
 	next.v2 = true
 	return next
 }
