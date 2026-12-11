@@ -17,13 +17,14 @@ import (
 )
 
 type Rules struct {
-	mu         sync.RWMutex
-	reload     sync.Mutex
-	tiers      map[string]map[string]any
-	url        string
-	client     *http.Client
-	loadedAt   time.Time
-	invalidate func(context.Context) error
+	mu          sync.RWMutex
+	reload      sync.Mutex
+	tiers       map[string]map[string]any
+	url         string
+	fallbackURL string
+	client      *http.Client
+	loadedAt    time.Time
+	invalidate  func(context.Context) error
 }
 
 // SetInvalidator is wired once before HTTP starts. Legacy rules remain separate
@@ -37,12 +38,14 @@ func (r *Rules) InvalidateEntitlements(ctx context.Context) error {
 }
 
 const rulesRefreshInterval = time.Minute
+const rulesRecoveryInterval = 5 * time.Second
 const rulesMaxAge = 10 * time.Minute
 
 var patientLimitsByPlan = map[string]int{"BASIC": 300, "PRO": 1000, "UNLIMITED": -1}
 
 func New(url string) *Rules {
-	return &Rules{url: strings.TrimSuffix(url, "/") + "/api/billing/limits/DOCTORCHART", client: &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, tiers: map[string]map[string]any{
+	base := strings.TrimSuffix(url, "/")
+	return &Rules{url: base + "/api/billing/limits/DOCTORCHART", fallbackURL: base + "/api/billing/limits", client: &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, tiers: map[string]map[string]any{
 		"BASIC":     {"max_patients": patientLimitsByPlan["BASIC"], "max_records_per_patient": 100},
 		"PRO":       {"max_patients": patientLimitsByPlan["PRO"], "max_records_per_patient": 1000},
 		"UNLIMITED": {"max_patients": patientLimitsByPlan["UNLIMITED"], "max_records_per_patient": -1},
@@ -107,13 +110,18 @@ func (r *Rules) RunRefresh(ctx context.Context) {
 }
 
 func (r *Rules) runRefresh(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	recovery := min(interval, rulesRecoveryInterval)
 	for {
+		wait := interval
+		if !r.Available() {
+			wait = recovery
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			// Failed delivery preserves the previous snapshot; Available bounds its use.
 			if err := r.Reload(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("billing refresh unavailable; previous snapshot retained")
@@ -122,25 +130,7 @@ func (r *Rules) runRefresh(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (r *Rules) fetch(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.url, nil)
-	if err != nil {
-		return err
-	}
-	response, err := r.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("fetch billing: %w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("billing status %d", response.StatusCode)
-	}
-	var tiers map[string]map[string]any
-	decoder := json.NewDecoder(http.MaxBytesReader(nil, response.Body, 4<<20))
-	decoder.UseNumber()
-	if err := decoder.Decode(&tiers); err != nil {
-		return fmt.Errorf("decode billing: %w", err)
-	}
+func validateDoctorChartTiers(tiers map[string]map[string]any) error {
 	if len(tiers) == 0 {
 		return fmt.Errorf("billing returned no rules")
 	}
@@ -157,15 +147,95 @@ func (r *Rules) fetch(ctx context.Context) error {
 			}
 		}
 	}
+	return nil
+}
+
+func (r *Rules) fetchOnce(ctx context.Context, endpoint string, allModules bool) (map[string]map[string]any, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	response, err := r.client.Do(req)
+	if err != nil {
+		return nil, ctx.Err() == nil, fmt.Errorf("fetch billing: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		transient := response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500
+		return nil, transient, fmt.Errorf("billing status %d", response.StatusCode)
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(nil, response.Body, 4<<20))
+	decoder.UseNumber()
+	var tiers map[string]map[string]any
+	if allModules {
+		var rows []struct {
+			Module string         `json:"module"`
+			Tier   string         `json:"tier"`
+			Limits map[string]any `json:"limits"`
+		}
+		if err := decoder.Decode(&rows); err != nil {
+			return nil, false, fmt.Errorf("decode billing: %w", err)
+		}
+		tiers = make(map[string]map[string]any)
+		for _, row := range rows {
+			if !strings.EqualFold(strings.TrimSpace(row.Module), "DOCTORCHART") {
+				continue
+			}
+			filtered := map[string]any{}
+			for key, value := range row.Limits {
+				if key == "max_patients" || key == "max_records_per_patient" {
+					filtered[key] = value
+				}
+			}
+			tiers[strings.ToUpper(strings.TrimSpace(row.Tier))] = filtered
+		}
+	} else {
+		if err := decoder.Decode(&tiers); err != nil {
+			return nil, false, fmt.Errorf("decode billing: %w", err)
+		}
+	}
+	if err := validateDoctorChartTiers(tiers); err != nil {
+		return nil, false, err
+	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return fmt.Errorf("invalid trailing billing response")
+		return nil, false, fmt.Errorf("invalid trailing billing response")
 	}
-	r.mu.Lock()
-	r.tiers = tiers
-	r.loadedAt = time.Now()
-	r.mu.Unlock()
-	return nil
+	return tiers, false, nil
+}
+
+func (r *Rules) fetch(ctx context.Context) error {
+	delays := []time.Duration{100 * time.Millisecond, 250 * time.Millisecond}
+	var lastErr error
+	var transient bool
+	for attempt := 0; attempt <= len(delays); attempt++ {
+		tiers, isTransient, err := r.fetchOnce(ctx, r.url, false)
+		if err == nil {
+			r.mu.Lock()
+			r.tiers = tiers
+			r.loadedAt = time.Now()
+			r.mu.Unlock()
+			return nil
+		}
+		lastErr = err
+		transient = isTransient
+		if !isTransient || attempt == len(delays) {
+			break
+		}
+		if !sleepEntitlement(ctx, delays[attempt]) {
+			break
+		}
+	}
+	if transient && r.fallbackURL != "" && ctx.Err() == nil {
+		if tiers, _, err := r.fetchOnce(ctx, r.fallbackURL, true); err == nil {
+			r.mu.Lock()
+			r.tiers = tiers
+			r.loadedAt = time.Now()
+			r.mu.Unlock()
+			return nil
+		}
+	}
+	return lastErr
 }
 
 func limitInteger(value any) (int, error) {

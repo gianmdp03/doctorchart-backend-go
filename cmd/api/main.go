@@ -92,7 +92,7 @@ func run() error {
 		files.SetCatalog(mediaDB)
 	}
 	rules := billing.New(c.BillingURL)
-	entitlements := billing.NewEntitlements(pool, c.BillingURL, c.BillingSecret).WithSigningSecret(c.EffectiveEntitlementsSigningSecret()).WithPlanPolicy()
+	entitlements := billing.NewEntitlements(pool, c.BillingURL, c.BillingSecret).WithSigningSecret(c.EffectiveEntitlementsSigningSecret()).WithLifecycle(ctx).WithPlanPolicy()
 	rules.SetInvalidator(entitlements.Invalidate)
 	rules.Load(startup)
 	mux := http.NewServeMux()
