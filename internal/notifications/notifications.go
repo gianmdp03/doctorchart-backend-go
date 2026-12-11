@@ -47,6 +47,7 @@ type Message struct {
 	StaffOrigin string         `json:"staffOrigin,omitempty"`
 	Start       time.Time      `json:"start,omitempty"`
 	Timezone    string         `json:"timezone,omitempty"`
+	MeetingURL  string         `json:"meetingUrl,omitempty"`
 	Change      *bookingChange `json:"change,omitempty"`
 }
 

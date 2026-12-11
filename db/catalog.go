@@ -92,6 +92,13 @@ func catalogForVersionMajor(version, major int) (string, error) {
 		case 18, 19:
 			return "55c4665f51eec528606c82ede4f7344af6534c86c41c3d17948bda4caf77b33b", nil
 		}
+	case 23:
+		switch major {
+		case 17:
+			return "b657c8d581d9c3a1bd24ea18b29f74fc52c826965e9a290136f9eb15e9170e63", nil
+		case 18, 19:
+			return "9e08fde8baee68f9c361f35ef15c68dc462be4a77ea27acd5e5a97a40bd4a6a6", nil
+		}
 	default:
 		return "", fmt.Errorf("unsupported schema version %d; no schema changes performed", version)
 	}

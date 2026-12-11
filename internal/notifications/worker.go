@@ -103,21 +103,40 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if err != nil || json.Unmarshal(raw, &m) != nil {
 		state, code = "DEAD", "DECRYPTION_FAILED"
 	} else {
-		message, e := s.render(j.kind, j.key, m)
-		if e != nil {
-			state, code = "DEAD", "MESSAGE_INVALID"
-		} else {
-			valid, e := s.current(ctx, j, m)
-			if e != nil {
+		meetingDeferred := false
+		if j.booking != nil && j.kind != "BOOKING_CANCELLED" {
+			var mStatus, mURL string
+			mErr := s.pool.QueryRow(ctx, `SELECT status, CASE WHEN status='READY' THEN meeting_url ELSE '' END
+				FROM booking_teleconsultation_meetings WHERE booking_id=$1`, *j.booking).Scan(&mStatus, &mURL)
+			if mErr == nil {
+				if mStatus == "PENDING" && j.attempts < 4 {
+					meetingDeferred = true
+					state, code = "PENDING", "MEETING_PENDING"
+				} else if mStatus == "READY" && mURL != "" {
+					m.MeetingURL = mURL
+				}
+			} else if !errors.Is(mErr, pgx.ErrNoRows) {
+				meetingDeferred = true
 				state, code = "PENDING", "STATE_UNAVAILABLE"
-			} else if !valid {
-				state, code = "OBSOLETE", "STATE_CHANGED"
+			}
+		}
+		if !meetingDeferred {
+			message, e := s.render(j.kind, j.key, m)
+			if e != nil {
+				state, code = "DEAD", "MESSAGE_INVALID"
 			} else {
-				sendCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-				_, e = s.sender.Send(sendCtx, message)
-				cancel()
+				valid, e := s.current(ctx, j, m)
 				if e != nil {
-					state, code = "PENDING", "MAIL_SERVICE_UNAVAILABLE"
+					state, code = "PENDING", "STATE_UNAVAILABLE"
+				} else if !valid {
+					state, code = "OBSOLETE", "STATE_CHANGED"
+				} else {
+					sendCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+					_, e = s.sender.Send(sendCtx, message)
+					cancel()
+					if e != nil {
+						state, code = "PENDING", "MAIL_SERVICE_UNAVAILABLE"
+					}
 				}
 			}
 		}

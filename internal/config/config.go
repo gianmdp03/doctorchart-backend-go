@@ -12,30 +12,32 @@ import (
 	"encoding/base64"
 	"github.com/joho/godotenv"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
+	"github.com/syntah/doctorchart-backend-go/internal/googlemeet"
 	"github.com/syntah/doctorchart-backend-go/internal/mailclient"
 	"github.com/syntah/doctorchart-backend-go/internal/notifications"
 	"github.com/syntah/doctorchart-backend-go/internal/storage"
 )
 
 type Config struct {
-	Notifications         notifications.Config
-	Port                  string
-	TLSCertFile           string
-	TLSKeyFile            string
-	TLSPort               string
-	DatabaseURL           string
-	MediaDatabaseURL      string
+	Notifications             notifications.Config
+	GoogleMeet                googlemeet.Config
+	Port                      string
+	TLSCertFile               string
+	TLSKeyFile                string
+	TLSPort                   string
+	DatabaseURL               string
+	MediaDatabaseURL          string
 	GatewaySecret             string
 	BillingSecret             string
 	EntitlementsSigningSecret string
 	LimitsWebhookSecret       string
 	BillingURL                string
-	SchedulesEnabled      bool
-	BookingsEnabled       bool
-	StaffEnabled          bool
-	StaffOrigin           string
-	PublicBookingsEnabled bool
-	Storage               storage.Config
+	SchedulesEnabled          bool
+	BookingsEnabled           bool
+	StaffEnabled              bool
+	StaffOrigin               string
+	PublicBookingsEnabled     bool
+	Storage                   storage.Config
 }
 
 func Load() (Config, error) {
@@ -139,6 +141,28 @@ func Load() (Config, error) {
 			return c, errors.New("NOTIFICATIONS_PUBLIC_ORIGIN debe ser un origen HTTPS exacto")
 		}
 		if _, e = mailclient.New(c.Notifications.MailServiceURL, c.Notifications.MailServiceAPIKey, nil); e != nil {
+			return c, e
+		}
+	}
+	googleMeetEnabled, err := parseBool(get("features.google-meet.enabled", "GOOGLE_MEET_ENABLED", "false"), "GOOGLE_MEET_ENABLED debe ser true o false")
+	if err != nil {
+		return c, err
+	}
+	if googleMeetEnabled {
+		var origins []string
+		for _, part := range strings.Split(get("google.oauth.redirect-origins", "GOOGLE_OAUTH_REDIRECT_ORIGINS", ""), ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				origins = append(origins, trimmed)
+			}
+		}
+		c.GoogleMeet = googlemeet.Config{
+			Enabled:         true,
+			ClientID:        get("google.oauth.client-id", "GOOGLE_OAUTH_CLIENT_ID", ""),
+			ClientSecret:    get("google.oauth.client-secret", "GOOGLE_OAUTH_CLIENT_SECRET", ""),
+			EncryptionKey:   get("google.tokens.encryption-key", "GOOGLE_TOKENS_ENCRYPTION_KEY", ""),
+			RedirectOrigins: origins,
+		}
+		if _, e := googlemeet.New(nil, c.GoogleMeet); e != nil {
 			return c, e
 		}
 	}

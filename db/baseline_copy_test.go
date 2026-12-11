@@ -119,7 +119,7 @@ INSERT INTO wizard_defaults(specialty_id,version,published_version,draft_definit
 		}
 	}
 	if readString(t, source, "SELECT baseline_version FROM app_schema_state") != "17" ||
-		readString(t, target, "SELECT baseline_version FROM app_schema_state") != "22" ||
+		readString(t, target, "SELECT baseline_version FROM app_schema_state") != "23" ||
 		readString(t, target, "SELECT count(*) FROM wizard_approvals") != "0" ||
 		readString(t, target, "SELECT public.template_available(1)") != "false" {
 		t.Fatal("copy changed source version or manufactured a template approval")
@@ -181,7 +181,7 @@ INSERT INTO wizard_approval_revocations(approval_id,actor,reason)
 		}
 	}
 	if readString(t, source, "SELECT baseline_version FROM app_schema_state") != "18" ||
-		readString(t, target, "SELECT baseline_version FROM app_schema_state") != "22" ||
+		readString(t, target, "SELECT baseline_version FROM app_schema_state") != "23" ||
 		readString(t, target, "SELECT count(*) FROM clinical_access_events") != "0" {
 		t.Fatal("transition changed the source or created retrospective access events")
 	}

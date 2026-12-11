@@ -208,6 +208,20 @@ func (s *Service) writeBookingResult(w http.ResponseWriter, r *http.Request, a *
 	if b.Specialty.Name != "" {
 		document["specialtyName"] = b.Specialty.Name
 	}
+	if b.ClinicSnapshot.Modality == teleconsultation && b.Status == "CONFIRMED" {
+		var mStatus, mURL string
+		if mErr := s.pool.QueryRow(r.Context(), `SELECT status, CASE WHEN status='READY' THEN meeting_url ELSE '' END
+			FROM booking_teleconsultation_meetings WHERE booking_id=$1`, b.ID).Scan(&mStatus, &mURL); mErr == nil {
+			if mStatus != "" {
+				document["meetingStatus"] = mStatus
+			}
+			if mURL != "" {
+				document["meetingUrl"] = mURL
+			}
+		} else if !errors.Is(mErr, pgx.ErrNoRows) {
+			return mErr
+		}
+	}
 	if a.management != "" {
 		delete(document, "contactName")
 		delete(document, "attendeeName")
@@ -275,6 +289,14 @@ func (s *Service) publicAvailability(w http.ResponseWriter, r *http.Request) err
 	}
 	if !snap.AllowsTeleconsultation() {
 		filterPublicOffers(&d, inPerson, "", "", "", "")
+	} else if s.google != nil {
+		ready, readyErr := s.googleMeetReady(r.Context(), s.pool, d.workspace)
+		if readyErr != nil {
+			return readyErr
+		}
+		if !ready {
+			filterPublicOffers(&d, inPerson, "", "", "", "")
+		}
 	}
 	var id string
 	err = s.pool.QueryRow(r.Context(), "SELECT clinic_id::text FROM clinic_publications WHERE public_id=$1 AND workspace_id=$2 AND enabled", r.PathValue("publicClinicId"), d.workspace).Scan(&id)

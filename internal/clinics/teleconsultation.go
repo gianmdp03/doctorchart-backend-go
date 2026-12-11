@@ -106,6 +106,13 @@ func (s *Service) setTeleconsultation(w http.ResponseWriter, r *http.Request, us
 		if err = appointmentRight(snapshot, true); err != nil {
 			return err
 		}
+		ready, err := s.googleMeetReady(ctx, tx, workspace)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			return api.Failure(409, "GOOGLE_MEET_NOT_CONNECTED", "Vinculá tu cuenta de Google antes de activar la teleconsulta.")
+		}
 	}
 	updated, err := tx.Exec(ctx, `
 	 UPDATE doctor_specialty_contexts SET teleconsultation_enabled=$3

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
 	"github.com/syntah/doctorchart-backend-go/internal/billing"
+	"github.com/syntah/doctorchart-backend-go/internal/googlemeet"
 	"github.com/syntah/doctorchart-backend-go/internal/notifications"
 )
 
@@ -45,6 +46,7 @@ type Clinic struct {
 
 type Service struct {
 	notices          *notifications.Service
+	google           *googlemeet.Service
 	staffEnabled     bool
 	staffOrigin      string
 	staffRights      *billing.Entitlements
@@ -78,6 +80,18 @@ func (s *Service) WithPublicBookings(enabled bool, secret string) *Service {
 		s.publicRights = s.rights.PublicBookings()
 	}
 	return s
+}
+
+func (s *Service) WithGoogleMeet(g *googlemeet.Service) *Service {
+	s.google = g
+	return s
+}
+
+func (s *Service) googleMeetReady(ctx context.Context, q scheduleReader, workspaceID int64) (bool, error) {
+	if s.google == nil {
+		return true, nil
+	}
+	return s.google.HasActiveConnection(ctx, q, workspaceID)
 }
 
 const columns = "id::text,name,country,province,city,address,timezone,status,version::text,created_at,updated_at,modality," +

@@ -26,6 +26,7 @@ import (
 	"github.com/syntah/doctorchart-backend-go/internal/clinics"
 	"github.com/syntah/doctorchart-backend-go/internal/config"
 	"github.com/syntah/doctorchart-backend-go/internal/dataexport"
+	"github.com/syntah/doctorchart-backend-go/internal/googlemeet"
 	"github.com/syntah/doctorchart-backend-go/internal/notifications"
 	"github.com/syntah/doctorchart-backend-go/internal/storage"
 	"github.com/syntah/doctorchart-backend-go/internal/wizard"
@@ -118,9 +119,19 @@ func run() error {
 			return err
 		}
 	}
+	googleMeet, err := googlemeet.New(pool, c.GoogleMeet)
+	if err != nil {
+		return err
+	}
+	if googleMeet != nil {
+		if err = googleMeet.ValidateKey(startup); err != nil {
+			return err
+		}
+	}
+	googlemeet.Routes(mux, googleMeet)
 	workspaces := workspace.New(pool, validator).WithReviewAuthority(reviews).WithLogoConverter(files)
 	workspaces.Routes(mux)
-	clinics.NewWithBookings(pool, entitlements, c.SchedulesEnabled, c.BookingsEnabled).WithPublicBookings(c.PublicBookingsEnabled, c.GatewaySecret).WithStaff(c.StaffEnabled, c.StaffOrigin).WithNotifications(notices).Routes(mux)
+	clinics.NewWithBookings(pool, entitlements, c.SchedulesEnabled, c.BookingsEnabled).WithPublicBookings(c.PublicBookingsEnabled, c.GatewaySecret).WithStaff(c.StaffEnabled, c.StaffOrigin).WithNotifications(notices).WithGoogleMeet(googleMeet).Routes(mux)
 	clinicalService, err := clinical.New(pool, workspaces, validator, rules, files)
 	if err != nil {
 		return err
@@ -144,6 +155,9 @@ func run() error {
 	var wg sync.WaitGroup
 	if notices != nil {
 		wg.Go(func() { notices.Run(ctx) })
+	}
+	if googleMeet != nil {
+		wg.Go(func() { googleMeet.Run(ctx) })
 	}
 	wg.Go(func() { clinicalService.Maintain(ctx) })
 	wg.Go(func() { rules.RunRefresh(ctx) })

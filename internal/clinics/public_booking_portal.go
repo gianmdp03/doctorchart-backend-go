@@ -322,8 +322,11 @@ func (s *Service) portalBookings(w http.ResponseWriter, r *http.Request) error {
 			AND e.kind='RESCHEDULED' ORDER BY e.version DESC LIMIT 1),
 		'publicDoctorId',CASE WHEN cp.enabled AND bp.published THEN bp.public_id::text END,
 		'publicClinicId',CASE WHEN cp.enabled AND bp.published THEN cp.public_id::text END,
-		'specialtyContextId',b.specialty_context_id::text)
+		'specialtyContextId',b.specialty_context_id::text,
+		'meetingUrl',CASE WHEN b.clinic_snapshot->>'modality'='TELECONSULTATION' AND b.status IN ('CONFIRMED','CHECKED_IN') AND m.status='READY' THEN m.meeting_url END,
+		'meetingStatus',CASE WHEN b.clinic_snapshot->>'modality'='TELECONSULTATION' THEN m.status END)
 		FROM booking_public_details p JOIN bookings b ON b.id=p.booking_id
+		LEFT JOIN booking_teleconsultation_meetings m ON m.booking_id=b.id
 		LEFT JOIN clinic_publications cp ON cp.clinic_id=b.clinic_id
 		LEFT JOIN booking_publications bp ON bp.workspace_id=b.workspace_id
 		WHERE `+portalPair+` ORDER BY (p.reference::text=$6) DESC,(b.start_at>=now()) DESC,

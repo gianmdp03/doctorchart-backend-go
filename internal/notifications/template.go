@@ -26,6 +26,11 @@ var bookingChangeHTML = template.Must(template.New("booking-change").Parse(`<!do
 </td></tr></table>
 {{if .ReasonLines}}<h2 style="margin:22px 0 8px;font-size:16px;">{{.ReasonLabel}}</h2>
 <div style="font-size:15px;line-height:1.55;overflow-wrap:anywhere;">{{range .ReasonLines}}{{.}}<br>{{end}}</div>{{end}}
+{{if .MeetingURL}}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:18px;background:#eef5ff;border:1px solid #c9ddf9;border-radius:10px;"><tr><td style="padding:15px 16px;">
+<div style="color:#1b4d89;font-size:13px;font-weight:bold;">Teleconsulta por Google Meet</div>
+<p style="margin:8px 0 12px;color:#19313f;font-size:14px;line-height:1.45;">Ingresá al enlace en el horario de tu turno:</p>
+<a href="{{.MeetingURL}}" style="display:inline-block;padding:10px 16px;background:#1a73e8;border-radius:8px;color:#ffffff;text-decoration:none;font-size:14px;font-weight:bold;">Ingresar a Google Meet</a>
+</td></tr></table>{{end}}
 <p style="margin:22px 0 15px;color:#4f6471;font-size:15px;line-height:1.55;">{{.Instructions}}</p>
 <table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#08666a" style="border-radius:9px;">
 <a href="{{.URL}}" style="display:inline-block;padding:13px 20px;border:1px solid #08666a;border-radius:9px;color:#ffffff;text-decoration:none;font-size:15px;font-weight:bold;">{{.Action}}</a>
@@ -41,6 +46,7 @@ type bookingChangeEmail struct {
 	Title, DateLabel, When, ReasonLabel, Instructions, URL, Action string
 	ReasonLines                                                    []string
 	AlternateURL                                                   string
+	MeetingURL                                                     string
 }
 
 var staffRecoveryHTML = template.Must(template.New("staff-recovery").Parse(`<!doctype html>
@@ -57,12 +63,15 @@ var staffRecoveryHTML = template.Must(template.New("staff-recovery").Parse(`<!do
 <p style="line-height:1.5;color:#4f6471">Si no solicitaste el código, ignorá este correo. No lo compartas con nadie.</p>
 </td></tr></table></td></tr></table></body></html>`))
 
-func (s *Service) renderBookingChange(subject, key, recipient, when string, change bookingChange, cancelled bool) (mailclient.Message, error) {
+func (s *Service) renderBookingChange(subject, key, recipient, when string, change bookingChange, cancelled bool, meetingURL string) (mailclient.Message, error) {
 	view := bookingChangeEmail{
 		Title: subject, DateLabel: "Nueva fecha y hora", When: when,
 		ReasonLabel:  "Motivo de la reprogramación",
 		Instructions: "Podés consultar el turno actualizado y gestionar la reserva en Mis turnos.",
 		Action:       "Ver mis turnos", URL: s.origin + "/appointments/confirmation",
+	}
+	if !cancelled && strings.HasPrefix(meetingURL, "https://meet.google.com/") {
+		view.MeetingURL = meetingURL
 	}
 	if cancelled {
 		view.DateLabel = "Fecha y hora del turno cancelado"
@@ -87,6 +96,9 @@ func (s *Service) renderBookingChange(subject, key, recipient, when string, chan
 	if change.Reason != "" {
 		view.ReasonLines = strings.Split(change.Reason, "\n")
 		text += "\n\n" + view.ReasonLabel + "\n" + change.Reason
+	}
+	if view.MeetingURL != "" {
+		text += "\n\nTeleconsulta por Google Meet\nIngresá al enlace en el horario de tu turno: " + view.MeetingURL
 	}
 	text += "\n\n" + view.Instructions + "\n" + view.Action + ": " + view.URL
 	if view.AlternateURL != "" {
@@ -159,9 +171,12 @@ func (s *Service) render(kind, key string, m Message) (mailclient.Message, error
 		}
 		when := m.Start.In(zone).Format("02/01/2006 a las 15:04 (MST)")
 		if m.Change != nil && (kind == "BOOKING_CANCELLED" || kind == "BOOKING_RESCHEDULED") {
-			return s.renderBookingChange(subject, key, recipient.Address, when, *m.Change, kind == "BOOKING_CANCELLED")
+			return s.renderBookingChange(subject, key, recipient.Address, when, *m.Change, kind == "BOOKING_CANCELLED", m.MeetingURL)
 		}
 		text = subject + ".\nFecha y hora: " + when + "."
+		if kind != "BOOKING_CANCELLED" && strings.HasPrefix(m.MeetingURL, "https://meet.google.com/") {
+			text += "\n\nTeleconsulta por Google Meet:\n" + m.MeetingURL
+		}
 	}
 	if strings.HasPrefix(kind, "BOOKING_") {
 		text += "\n\n¿Necesitás reprogramar, cancelar o consultar un turno? Entrá a DoctorChart → Mis turnos. Ingresá tu DNI y el correo de la reserva, y usá el código que te llega por email. Si ya verificaste este navegador, podés entrar directamente durante 48 horas."

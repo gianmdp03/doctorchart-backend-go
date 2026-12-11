@@ -214,6 +214,9 @@ func copyBaseline(ctx context.Context, source, target pgx.Tx, sourceVersion int,
 	if _, err := target.Exec(ctx, migration022); err != nil {
 		return BaselineCopyResult{}, fmt.Errorf("apply target migration 22: %w", err)
 	}
+	if _, err := target.Exec(ctx, migration023); err != nil {
+		return BaselineCopyResult{}, fmt.Errorf("apply target migration 23: %w", err)
+	}
 	if err := validateCatalog(ctx, target, expected); err != nil {
 		return BaselineCopyResult{}, err
 	}

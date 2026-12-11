@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/syntah/doctorchart-backend-go/db"
 	"github.com/syntah/doctorchart-backend-go/internal/api"
+	"github.com/syntah/doctorchart-backend-go/internal/googlemeet"
 	"github.com/syntah/doctorchart-backend-go/internal/telephone"
 )
 
@@ -39,18 +40,25 @@ type Booking struct {
 	ClinicSnapshot     BookingClinic     `json:"clinicSnapshot"`
 	Provenance         BookingProvenance `json:"provenance"`
 	RescheduleResponse string            `json:"rescheduleResponse,omitempty"`
+	MeetingURL         string            `json:"meetingUrl,omitempty"`
+	MeetingStatus      string            `json:"meetingStatus,omitempty"`
 }
 
 const latestBookingResponse = `SELECT e.after_document->>'rescheduleResponse'
 	FROM booking_events e WHERE e.booking_id=b.id AND e.kind<>'PATIENT_LINKED'
 	ORDER BY e.version DESC LIMIT 1`
 
-const bookingColumns = "b.id::text,b.clinic_id::text,b.start_at,b.end_at,b.status,b.version::text,COALESCE(b.attendee_name,b.contact_name),b.contact_name,b.contact_phone,b.created_at,b.updated_at,b.specialty_context_id::text,b.specialty_snapshot,b.clinic_snapshot,b.provenance,COALESCE((" + latestBookingResponse + "), '')"
+const latestBookingMeetingURL = `SELECT CASE WHEN m.status='READY' AND b.status IN ('CONFIRMED','CHECKED_IN') THEN m.meeting_url ELSE '' END
+	FROM booking_teleconsultation_meetings m WHERE m.booking_id=b.id`
+
+const latestBookingMeetingStatus = `SELECT m.status FROM booking_teleconsultation_meetings m WHERE m.booking_id=b.id`
+
+const bookingColumns = "b.id::text,b.clinic_id::text,b.start_at,b.end_at,b.status,b.version::text,COALESCE(b.attendee_name,b.contact_name),b.contact_name,b.contact_phone,b.created_at,b.updated_at,b.specialty_context_id::text,b.specialty_snapshot,b.clinic_snapshot,b.provenance,COALESCE((" + latestBookingResponse + "), ''),COALESCE((" + latestBookingMeetingURL + "), ''),COALESCE((" + latestBookingMeetingStatus + "), '')"
 
 func scanBooking(row pgx.Row) (Booking, error) {
 	var b Booking
 	var specialty, clinic, provenance []byte
-	err := row.Scan(&b.ID, &b.ClinicID, &b.Start, &b.End, &b.Status, &b.Version, &b.AttendeeName, &b.ContactName, &b.ContactPhone, &b.CreatedAt, &b.UpdatedAt, &b.ContextID, &specialty, &clinic, &provenance, &b.RescheduleResponse)
+	err := row.Scan(&b.ID, &b.ClinicID, &b.Start, &b.End, &b.Status, &b.Version, &b.AttendeeName, &b.ContactName, &b.ContactPhone, &b.CreatedAt, &b.UpdatedAt, &b.ContextID, &specialty, &clinic, &provenance, &b.RescheduleResponse, &b.MeetingURL, &b.MeetingStatus)
 	if err == nil {
 		err = json.Unmarshal(specialty, &b.Specialty)
 	}
@@ -535,6 +543,18 @@ func (s *Service) applyBooking(w http.ResponseWriter, r *http.Request, user, op 
 		if err = appointmentRight(snapshot, clinic.Modality == teleconsultation); err != nil {
 			return err
 		}
+		if clinic.Modality == teleconsultation {
+			ready, readyErr := s.googleMeetReady(ctx, tx, workspace)
+			if readyErr != nil {
+				return readyErr
+			}
+			if !ready {
+				if public != nil {
+					return publicDenied()
+				}
+				return api.Failure(409, "GOOGLE_MEET_NOT_CONNECTED", "Vinculá tu cuenta de Google para crear turnos de teleconsulta con enlace de Google Meet.")
+			}
+		}
 		if clinic.Modality != teleconsultation && *snapshot.MaxClinics != -1 && count > *snapshot.MaxClinics {
 			if public != nil {
 				return publicDenied()
@@ -628,6 +648,29 @@ func (s *Service) applyBooking(w http.ResponseWriter, r *http.Request, user, op 
 		}
 	}
 	changed := op == "create" || result.Version != previous.Version
+	var provisionBookingID int64
+	if changed && s.google != nil {
+		if bid, parseErr := strconv.ParseInt(result.ID, 10, 64); parseErr == nil && bid > 0 {
+			switch {
+			case result.Status == "CANCELLED" || result.ClinicSnapshot.Modality != teleconsultation:
+				if err = googlemeet.CancelBookingMeeting(ctx, tx, bid); err != nil {
+					return err
+				}
+				result.MeetingURL = ""
+				if result.MeetingStatus != "" {
+					result.MeetingStatus = googlemeet.MeetingCancelled
+				}
+			case (op == "create" || op == "reschedule") && result.ClinicSnapshot.Modality == teleconsultation && (result.Status == "CONFIRMED" || result.Status == "CHECKED_IN"):
+				if err = googlemeet.SchedulePending(ctx, tx, workspace, bid); err != nil {
+					return err
+				}
+				if result.MeetingStatus != googlemeet.MeetingReady {
+					result.MeetingStatus = googlemeet.MeetingPending
+				}
+				provisionBookingID = bid
+			}
+		}
+	}
 	if changed && s.notices != nil {
 		queued, noticeErr := s.notices.BookingChanged(ctx, tx, result.ID, result.Version, kind, result.Status, request.Reason, result.RescheduleResponse)
 		if noticeErr != nil {
@@ -669,6 +712,22 @@ func (s *Service) applyBooking(w http.ResponseWriter, r *http.Request, user, op 
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return bookingDBError(err)
+	}
+	if provisionBookingID > 0 && s.google != nil {
+		meetCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		meeting, _ := s.google.EnsureBookingMeeting(meetCtx, workspace, provisionBookingID)
+		cancel()
+		if meeting.Status != "" {
+			result.MeetingStatus = meeting.Status
+			if meeting.Status == googlemeet.MeetingReady {
+				result.MeetingURL = meeting.MeetingURL
+			} else {
+				result.MeetingURL = ""
+			}
+			if updated, marshalErr := json.Marshal(result); marshalErr == nil {
+				response = updated
+			}
+		}
 	}
 	return s.writeBookingResult(w, r, public, status, response)
 }

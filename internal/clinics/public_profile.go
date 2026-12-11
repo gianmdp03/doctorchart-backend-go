@@ -143,6 +143,17 @@ func (s *Service) visiblePublicDoctor(ctx context.Context, id string) (PublicDoc
 		if len(d.Clinics) == 0 {
 			return d, publicMissing()
 		}
+	} else if s.google != nil {
+		ready, err := s.googleMeetReady(ctx, s.pool, d.workspace)
+		if err != nil {
+			return d, err
+		}
+		if !ready {
+			filterPublicOffers(&d, inPerson, "", "", "", "")
+			if len(d.Clinics) == 0 {
+				return d, publicMissing()
+			}
+		}
 	}
 	return d, nil
 }
@@ -250,7 +261,15 @@ func (s *Service) publicDirectory(w http.ResponseWriter, r *http.Request) error 
 			return e
 		}
 		modality := q.Get("modality")
-		if !snap.AllowsTeleconsultation() {
+		teleReady := snap.AllowsTeleconsultation()
+		if teleReady && s.google != nil {
+			var readyErr error
+			teleReady, readyErr = s.googleMeetReady(r.Context(), s.pool, d.workspace)
+			if readyErr != nil {
+				return readyErr
+			}
+		}
+		if !teleReady {
 			if modality == teleconsultation {
 				continue
 			}
@@ -438,6 +457,15 @@ func (s *Service) putPublication(w http.ResponseWriter, r *http.Request, user st
 		}
 		if modality == teleconsultation && strings.TrimSpace(c.Address) != "" {
 			return api.Invalid("La teleconsulta no admite una dirección pública.")
+		}
+		if modality == teleconsultation && c.Enabled {
+			ready, readyErr := s.googleMeetReady(ctx, tx, workspace)
+			if readyErr != nil {
+				return readyErr
+			}
+			if !ready {
+				return api.Failure(409, "GOOGLE_MEET_NOT_CONNECTED", "Vinculá tu cuenta de Google antes de publicar la agenda de teleconsulta.")
+			}
 		}
 		if modality == inPerson && c.Enabled && strings.TrimSpace(c.Address) == "" {
 			return api.Invalid("Ingresá la dirección pública del consultorio.")
