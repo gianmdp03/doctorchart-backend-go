@@ -243,6 +243,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, user string) erro
 }
 
 func (s *Service) capabilities(w http.ResponseWriter, r *http.Request, user string) error {
+	w.Header().Set("Cache-Control", "no-store, private")
 	workspace, err := s.workspace(r.Context(), user)
 	if err != nil {
 		return err
@@ -254,7 +255,7 @@ func (s *Service) capabilities(w http.ResponseWriter, r *http.Request, user stri
 	actions := map[string]bool{"create": false, "edit": false, "activate": false, "deactivate": false, "archive": false, "restore": false}
 	ent := map[string]any{"status": "UNAVAILABLE", "revision": nil, "validUntil": nil, "clinicManagement": nil, "max_clinics": nil}
 	var reason any = "ENTITLEMENTS_UNAVAILABLE"
-	snapshot, err := s.rights.Resolve(r.Context(), user)
+	snapshot, err := s.rights.ResolveForCapabilities(r.Context(), user)
 	if err == nil {
 		ent["revision"], ent["validUntil"], ent["clinicManagement"], ent["max_clinics"] = snapshot.Revision, snapshot.ValidUntil, snapshot.ClinicManagement, snapshot.MaxClinics
 		ent["status"], reason = "DENIED", "CLINIC_MANAGEMENT_DISABLED"

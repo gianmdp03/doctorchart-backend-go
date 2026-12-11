@@ -98,6 +98,15 @@ func (s Snapshot) valid(owner string, now time.Time) bool {
 }
 
 func (e *Entitlements) Resolve(ctx context.Context, owner string) (Snapshot, error) {
+	return e.resolve(ctx, owner, 0)
+}
+
+// ResolveForCapabilities gives the UI time to renew before its current lease expires.
+func (e *Entitlements) ResolveForCapabilities(ctx context.Context, owner string) (Snapshot, error) {
+	return e.resolve(ctx, owner, 10*time.Second)
+}
+
+func (e *Entitlements) resolve(ctx context.Context, owner string, minValidity time.Duration) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	var generation int64
@@ -107,7 +116,8 @@ func (e *Entitlements) Resolve(ctx context.Context, owner string) (Snapshot, err
 	e.mu.Lock()
 	cached, ok := e.cache[owner]
 	e.mu.Unlock()
-	if ok && cached.generation == generation && cached.valid(owner, e.now()) {
+	now := e.now()
+	if ok && cached.generation == generation && cached.valid(owner, now) && cached.ValidUntil.Sub(now) > minValidity {
 		return cached, nil
 	}
 	if e.secret == "" {

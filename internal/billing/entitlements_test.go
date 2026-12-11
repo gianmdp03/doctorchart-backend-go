@@ -102,6 +102,48 @@ func TestSnapshotsExpireCannotExtendCoverageAndRejectInvalidData(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesRenewBeforeTheCachedLeaseExpires(t *testing.T) {
+	p := entitlementPool(t)
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	now := func() time.Time { return start.Add(time.Duration(elapsed.Load()) * time.Second) }
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		issued := now()
+		coverage, max := start.Add(time.Hour), int64(2)
+		snapshot := Snapshot{OwnerID: "owner", Module: "DOCTORCHART", Revision: strings.Repeat("a", 64),
+			IssuedAt: issued, ValidUntil: issued.Add(time.Minute), CoverageExpiresAt: &coverage,
+			ClinicManagement: true, MaxClinics: &max}
+		body, _ := json.Marshal(snapshot)
+		mac := hmac.New(sha256.New, []byte("secret"))
+		mac.Write(body)
+		w.Header().Set("X-Entitlements-Signature", hex.EncodeToString(mac.Sum(nil)))
+		w.Write(body)
+	}))
+	defer server.Close()
+	e := NewEntitlements(p, server.URL, "secret")
+	e.now = now
+	original, err := e.ResolveForCapabilities(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed.Store(49)
+	current, err := e.ResolveForCapabilities(t.Context(), "owner")
+	if err != nil || !current.ValidUntil.Equal(original.ValidUntil) || calls.Load() != 1 {
+		t.Fatalf("healthy lease should be cached: expiry %v, calls %d, err %v", current.ValidUntil, calls.Load(), err)
+	}
+	elapsed.Store(55)
+	current, err = e.Resolve(t.Context(), "owner")
+	if err != nil || !current.ValidUntil.Equal(original.ValidUntil) || calls.Load() != 1 {
+		t.Fatalf("ordinary requests should use the valid cached lease: expiry %v, calls %d, err %v", current.ValidUntil, calls.Load(), err)
+	}
+	renewed, err := e.ResolveForCapabilities(t.Context(), "owner")
+	if err != nil || !renewed.ValidUntil.Equal(now().Add(time.Minute)) || calls.Load() != 2 {
+		t.Fatalf("capabilities should renew the near-expiry lease: expiry %v, calls %d, err %v", renewed.ValidUntil, calls.Load(), err)
+	}
+}
+
 func TestInvalidationDuringFetchDoesNotRepopulateOldCache(t *testing.T) {
 	p := entitlementPool(t)
 	started, release := make(chan struct{}), make(chan struct{})
