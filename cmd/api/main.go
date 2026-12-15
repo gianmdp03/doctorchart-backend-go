@@ -131,7 +131,8 @@ func run() error {
 	googlemeet.Routes(mux, googleMeet)
 	workspaces := workspace.New(pool, validator).WithReviewAuthority(reviews).WithLogoConverter(files)
 	workspaces.Routes(mux)
-	clinics.NewWithBookings(pool, entitlements, c.SchedulesEnabled, c.BookingsEnabled).WithPublicBookings(c.PublicBookingsEnabled, c.GatewaySecret).WithStaff(c.StaffEnabled, c.StaffOrigin).WithNotifications(notices).WithGoogleMeet(googleMeet).Routes(mux)
+	clinicsService := clinics.NewWithBookings(pool, entitlements, c.SchedulesEnabled, c.BookingsEnabled).WithPublicBookings(c.PublicBookingsEnabled, c.GatewaySecret).WithStaff(c.StaffEnabled, c.StaffOrigin).WithNotifications(notices).WithGoogleMeet(googleMeet)
+	clinicsService.Routes(mux)
 	clinicalService, err := clinical.New(pool, workspaces, validator, rules, files)
 	if err != nil {
 		return err
@@ -146,6 +147,7 @@ func run() error {
 	clinicalService.WhatsAppConsultationRoutes(mux)
 	clinicalService.ClinicalSummaryRoutes(mux)
 	clinicalService.PrintRoutes(mux)
+	clinicalService.StaffRoutes(mux, clinicsService)
 	exports, err := dataexport.New(ctx, pool, files, c.BillingURL, c.BillingSecret)
 	if err != nil {
 		return err

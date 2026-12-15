@@ -28,6 +28,9 @@ type Identity struct {
 type identityKey struct{}
 
 func User(ctx context.Context) Identity { id, _ := ctx.Value(identityKey{}).(Identity); return id }
+func WithUser(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
 func (id Identity) HasRole(role string) bool {
 	return slices.Contains(id.Roles, "ROLE_"+role)
 }
@@ -297,5 +300,23 @@ func StaffRoute(method, p string) bool {
 	if method == "POST" && len(parts) == 3 && parts[2] == "bookings" {
 		return true
 	}
-	return len(parts) == 5 && parts[2] == "bookings" && decimal(parts[3]) && (method == "PATCH" && parts[4] == "status" || method == "POST" && parts[4] == "reschedule")
+	if len(parts) == 5 && parts[2] == "bookings" && decimal(parts[3]) && (method == "PATCH" && parts[4] == "status" || method == "POST" && parts[4] == "reschedule") {
+		return true
+	}
+	if method == "GET" && len(parts) == 3 && parts[2] == "patient-form" {
+		return true
+	}
+	if (method == "GET" || method == "POST") && len(parts) == 3 && parts[2] == "patients" {
+		return true
+	}
+	if method == "POST" && len(parts) == 4 && parts[2] == "patients" && parts[3] == "check-dni" {
+		return true
+	}
+	if (method == "GET" || method == "PUT") && len(parts) == 4 && parts[2] == "patients" && decimal(parts[3]) {
+		return true
+	}
+	if method == "GET" && len(parts) == 5 && parts[2] == "patients" && decimal(parts[3]) && (parts[4] == "prescriptions" || parts[4] == "clinical-summaries") {
+		return true
+	}
+	return method == "GET" && len(parts) == 7 && parts[2] == "patients" && decimal(parts[3]) && (parts[4] == "prescriptions" || parts[4] == "clinical-summaries") && decimal(parts[5]) && parts[6] == "pdf"
 }

@@ -14,42 +14,41 @@ import (
 )
 
 type staffAccess struct {
-	ID          string   `json:"id"`
-	Email       string   `json:"email"`
-	Name        string   `json:"name"`
-	Phone       string   `json:"phone"`
-	Version     string   `json:"version"`
-	Active      bool     `json:"active"`
-	Activated   bool     `json:"activated"`
-	Permissions []string `json:"permissions"`
-	ClinicIDs   []string `json:"clinicIds"`
+	ID                  string   `json:"id"`
+	Email               string   `json:"email"`
+	Name                string   `json:"name"`
+	Phone               string   `json:"phone"`
+	Version             string   `json:"version"`
+	Active              bool     `json:"active"`
+	Activated           bool     `json:"activated"`
+	Permissions         []string `json:"permissions"`
+	ClinicIDs           []string `json:"clinicIds"`
+	SpecialtyContextIDs []int64  `json:"specialtyContextIds"`
 }
 type staffAccessRequest struct {
-	Email           string   `json:"email"`
-	Name            string   `json:"name"`
-	Phone           string   `json:"phone"`
-	ExpectedVersion string   `json:"expectedVersion"`
-	Permissions     []string `json:"permissions"`
-	ClinicIDs       []string `json:"clinicIds"`
+	Email               string   `json:"email"`
+	Name                string   `json:"name"`
+	Phone               *string  `json:"phone"`
+	ExpectedVersion     string   `json:"expectedVersion"`
+	Permissions         []string `json:"permissions"`
+	ClinicIDs           []string `json:"clinicIds"`
+	SpecialtyContextIDs []int64  `json:"specialtyContextIds"`
 }
 
-func validStaffPermissions(permissions []string) bool {
-	if len(permissions) < 1 || len(permissions) > 5 {
-		return false
+func normalizeStaffPhone(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
 	}
-	seen := map[string]bool{}
-	for _, p := range permissions {
-		if seen[p] {
-			return false
-		}
-		switch p {
-		case "view", "create", "cancel", "reschedule", "status":
-		default:
-			return false
-		}
-		seen[p] = true
+	if !strings.HasPrefix(trimmed, "+") {
+		return "", field("phone", "INVALID_PHONE")
 	}
-	return seen["view"]
+	phone, valid := telephone.Normalize(trimmed)
+	// staff_access requires at least eight digits in its stored E.164 values.
+	if !valid || len(phone) < 9 {
+		return "", field("phone", "INVALID_PHONE")
+	}
+	return phone, nil
 }
 func staffRight(snapshot billing.Snapshot) error {
 	if snapshot.SecretaryManagement == nil || !*snapshot.SecretaryManagement || !snapshot.ClinicManagement {
@@ -70,7 +69,14 @@ func (s *Service) staffOwnerRoutes(mux *http.ServeMux, wrap func(func(http.Respo
 	}))
 }
 func readStaffAccess(ctx context.Context, q scheduleReader, workspace int64) ([]staffAccess, error) {
-	rows, err := q.Query(ctx, `SELECT a.id::text,a.email,a.name,a.phone,a.version::text,a.active,a.account_id IS NOT NULL,a.permissions,COALESCE(array_agg(c.clinic_id::text ORDER BY c.clinic_id) FILTER(WHERE c.clinic_id IS NOT NULL),ARRAY[]::text[]) FROM staff_access a LEFT JOIN staff_access_clinics c ON c.access_id=a.id WHERE a.workspace_id=$1 GROUP BY a.id ORDER BY a.email`, workspace)
+	rows, err := q.Query(ctx, `
+		SELECT a.id::text, a.email, a.name, a.phone, a.version::text, a.active, a.account_id IS NOT NULL, a.permissions,
+		       COALESCE(ARRAY(SELECT c.clinic_id::text FROM staff_access_clinics c WHERE c.access_id = a.id ORDER BY c.clinic_id), ARRAY[]::text[]),
+		       COALESCE(ARRAY(SELECT s.specialty_context_id FROM staff_access_specialties s WHERE s.access_id = a.id ORDER BY s.specialty_context_id), ARRAY[]::bigint[])
+		FROM staff_access a
+		WHERE a.workspace_id = $1
+		ORDER BY a.email
+	`, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +84,7 @@ func readStaffAccess(ctx context.Context, q scheduleReader, workspace int64) ([]
 	items := []staffAccess{}
 	for rows.Next() {
 		var a staffAccess
-		if err = rows.Scan(&a.ID, &a.Email, &a.Name, &a.Phone, &a.Version, &a.Active, &a.Activated, &a.Permissions, &a.ClinicIDs); err != nil {
+		if err = rows.Scan(&a.ID, &a.Email, &a.Name, &a.Phone, &a.Version, &a.Active, &a.Activated, &a.Permissions, &a.ClinicIDs, &a.SpecialtyContextIDs); err != nil {
 			return nil, err
 		}
 		items = append(items, a)
@@ -119,8 +125,8 @@ func (s *Service) staffOwnerWrite(w http.ResponseWriter, r *http.Request, user, 
 		if err = decodePublic(w, r, &req); err != nil {
 			return err
 		}
-		if !validStaffPermissions(req.Permissions) || len(req.ClinicIDs) < 1 || len(req.ClinicIDs) > 100 {
-			return api.Invalid("Seleccioná consultorios y permisos válidos.")
+		if !validStaffPermissionsAndScopes(req.Permissions, req.ClinicIDs, req.SpecialtyContextIDs) {
+			return api.Invalid("Seleccioná consultorios, especialidades y permisos válidos.")
 		}
 		snapshot, err = s.staffRights.Resolve(r.Context(), user)
 		if err != nil {
@@ -134,7 +140,11 @@ func (s *Service) staffOwnerWrite(w http.ResponseWriter, r *http.Request, user, 
 			if err != nil {
 				return err
 			}
-			req.Phone = strings.TrimSpace(req.Phone)
+			req.Name = strings.TrimSpace(req.Name)
+			if len([]rune(req.Name)) < 1 || len([]rune(req.Name)) > 160 {
+				return api.Invalid("Revisá el nombre.")
+			}
+		} else if req.Name != "" {
 			req.Name = strings.TrimSpace(req.Name)
 			if len([]rune(req.Name)) < 1 || len([]rune(req.Name)) > 160 {
 				return api.Invalid("Revisá el nombre.")
@@ -181,27 +191,31 @@ func (s *Service) staffOwnerWrite(w http.ResponseWriter, r *http.Request, user, 
 				return quotaErr
 			}
 		}
-		if req.Phone != savedPhone {
-			phone, valid := telephone.Normalize(req.Phone)
-			// staff_access requires at least eight digits in its stored E.164 values.
-			if !valid || (phone != "" && (phone != req.Phone || len(phone) < 9)) {
-				return field("phone", "INVALID_PHONE")
-			}
-			req.Phone = phone
+		rawPhone := ""
+		if req.Phone != nil {
+			rawPhone = strings.TrimSpace(*req.Phone)
 		}
-		if err == nil {
+		phone := savedPhone
+		if rawPhone != savedPhone {
+			phone, err = normalizeStaffPhone(rawPhone)
+			if err != nil {
+				return err
+			}
+		}
+		if existing != "" {
 			id = existing
 			if _, err = tx.Exec(r.Context(), "UPDATE staff_invitations SET consumed_at=COALESCE(consumed_at,clock_timestamp()) WHERE access_id=$1", id); err != nil {
 				return err
 			}
-			_, err = tx.Exec(r.Context(), "UPDATE staff_access SET name=$1,permissions=$2,active=true,version=version+1,phone=$4 WHERE id=$3", req.Name, req.Permissions, id, req.Phone)
+			_, err = tx.Exec(r.Context(), "UPDATE staff_access SET name=$1,permissions=$2,active=true,version=version+1,phone=$4 WHERE id=$3", req.Name, req.Permissions, id, phone)
 		} else {
-			_, err = tx.Exec(r.Context(), "INSERT INTO staff_access(id,workspace_id,email,name,permissions,phone) VALUES($1,$2,$3,$4,$5,$6)", id, workspace, req.Email, req.Name, req.Permissions, req.Phone)
+			_, err = tx.Exec(r.Context(), "INSERT INTO staff_access(id,workspace_id,email,name,permissions,phone) VALUES($1,$2,$3,$4,$5,$6)", id, workspace, req.Email, req.Name, req.Permissions, phone)
 		}
 
 	} else {
 		var active bool
-		err = tx.QueryRow(r.Context(), "SELECT version::text,active FROM staff_access WHERE id=$1 AND workspace_id=$2 FOR UPDATE", id, workspace).Scan(&version, &active)
+		var savedName, savedPhone string
+		err = tx.QueryRow(r.Context(), "SELECT version::text,active,name,phone FROM staff_access WHERE id=$1 AND workspace_id=$2 FOR UPDATE", id, workspace).Scan(&version, &active, &savedName, &savedPhone)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return staffForbidden()
 		}
@@ -217,7 +231,21 @@ func (s *Service) staffOwnerWrite(w http.ResponseWriter, r *http.Request, user, 
 					return err
 				}
 			}
-			_, err = tx.Exec(r.Context(), "UPDATE staff_access SET permissions=$1,active=true,version=version+1 WHERE id=$2", req.Permissions, id)
+			nextName := savedName
+			if req.Name != "" {
+				nextName = req.Name
+			}
+			nextPhone := savedPhone
+			if req.Phone != nil {
+				rawPhone := strings.TrimSpace(*req.Phone)
+				if rawPhone != savedPhone {
+					nextPhone, err = normalizeStaffPhone(rawPhone)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			_, err = tx.Exec(r.Context(), "UPDATE staff_access SET name=$1,phone=$2,permissions=$3,active=true,version=version+1 WHERE id=$4", nextName, nextPhone, req.Permissions, id)
 		} else {
 			_, err = tx.Exec(r.Context(), "UPDATE staff_access SET active=false,version=version+1 WHERE id=$1", id)
 		}
@@ -226,6 +254,9 @@ func (s *Service) staffOwnerWrite(w http.ResponseWriter, r *http.Request, user, 
 		return err
 	}
 	if _, err = tx.Exec(r.Context(), "DELETE FROM staff_access_clinics WHERE access_id=$1", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(r.Context(), "DELETE FROM staff_access_specialties WHERE access_id=$1", id); err != nil {
 		return err
 	}
 	if op != "revoke" {
@@ -246,6 +277,26 @@ func (s *Service) staffOwnerWrite(w http.ResponseWriter, r *http.Request, user, 
 				return missing()
 			}
 			if _, err = tx.Exec(r.Context(), "INSERT INTO staff_access_clinics(access_id,workspace_id,clinic_id) VALUES($1,$2,$3)", id, workspace, clinic); err != nil {
+				return err
+			}
+		}
+		seenSpec := map[int64]bool{}
+		for _, specID := range req.SpecialtyContextIDs {
+			if specID <= 0 {
+				return api.Invalid("Especialidad inválida.")
+			}
+			if seenSpec[specID] {
+				return api.Invalid("Especialidad duplicada.")
+			}
+			seenSpec[specID] = true
+			var valid bool
+			if err = tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM doctor_specialty_contexts WHERE id=$1 AND workspace_id=$2 AND onboarding_completed)", specID, workspace).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return missing()
+			}
+			if _, err = tx.Exec(r.Context(), "INSERT INTO staff_access_specialties(access_id,workspace_id,specialty_context_id) VALUES($1,$2,$3)", id, workspace, specID); err != nil {
 				return err
 			}
 		}

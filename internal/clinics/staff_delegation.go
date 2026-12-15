@@ -58,7 +58,7 @@ func (a *staffAdmission) check(ctx context.Context, tx pgx.Tx, workspace int64, 
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(permissions, a.operation) {
+	if a.operation != "" && !slices.Contains(permissions, a.operation) {
 		return staffForbidden()
 	}
 	clinics := []string{}
@@ -276,15 +276,23 @@ func (s *Service) staffAssignments(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	rows, err := s.pool.Query(r.Context(), "SELECT w.user_id,a.id::text FROM staff_access a JOIN doctor_workspaces w ON w.id=a.workspace_id WHERE a.account_id=$1 AND a.active ORDER BY a.id LIMIT 100", session.ID)
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT w.user_id, a.id::text, COALESCE(NULLIF(btrim(p.name), ''), 'Profesional asignado')
+		FROM staff_access a
+		JOIN doctor_workspaces w ON w.id = a.workspace_id
+		LEFT JOIN booking_publications p ON p.workspace_id = a.workspace_id
+		WHERE a.account_id = $1 AND a.active
+		ORDER BY a.id
+		LIMIT 100
+	`, session.ID)
 	if err != nil {
 		return err
 	}
-	type relation struct{ owner, id string }
+	type relation struct{ owner, id, doctorName string }
 	relations := []relation{}
 	for rows.Next() {
 		var rel relation
-		if err = rows.Scan(&rel.owner, &rel.id); err != nil {
+		if err = rows.Scan(&rel.owner, &rel.id, &rel.doctorName); err != nil {
 			rows.Close()
 			return err
 		}
@@ -296,37 +304,120 @@ func (s *Service) staffAssignments(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	items := []map[string]any{}
+	doctors := []map[string]any{}
+	unavailableOwners := []map[string]any{}
 	for _, rel := range relations {
-		a := &staffAdmission{session: session, owner: rel.owner, access: rel.id, operation: "view"}
+		a := &staffAdmission{session: session, owner: rel.owner, access: rel.id, operation: ""}
 		tx, e := s.staffReadTx(r, a)
 		if e != nil {
 			if failure, ok := e.(*api.Error); ok && (failure.Status == 403 || failure.Status == 401) {
+				if failure.Code == "SECRETARY_MANAGEMENT_DISABLED" {
+					unavailableOwners = append(unavailableOwners, map[string]any{
+						"ownerId":    rel.owner,
+						"doctorName": rel.doctorName,
+						"reason":     failure.Code,
+					})
+				}
 				continue
 			}
 			return e
 		}
-		clinics, e := tx.Query(r.Context(), "SELECT c.id::text,c.name,c.timezone,c.modality,a.permissions,COALESCE(p.name,'Profesional asignado') FROM staff_access_clinics x JOIN clinics c ON c.id=x.clinic_id JOIN staff_access a ON a.id=x.access_id LEFT JOIN booking_publications p ON p.workspace_id=a.workspace_id WHERE x.access_id=$1 AND c.status<>'ARCHIVED' ORDER BY c.id", rel.id)
-		if e != nil {
+		var permissions []string
+		if e = tx.QueryRow(r.Context(), "SELECT permissions FROM staff_access WHERE id=$1", rel.id).Scan(&permissions); e != nil {
 			tx.Rollback(context.Background())
 			return e
 		}
-		for clinics.Next() {
-			var id, name, zone, modality, doctorName string
-			var permissions []string
-			if e = clinics.Scan(&id, &name, &zone, &modality, &permissions, &doctorName); e != nil {
-				break
+		doctorClinics := []map[string]any{}
+		if slices.Contains(permissions, PermAgendaView) {
+			clinics, ce := tx.Query(r.Context(), `
+				SELECT c.id::text, c.name, c.timezone, c.modality
+				FROM staff_access_clinics x
+				JOIN clinics c ON c.id = x.clinic_id
+				WHERE x.access_id = $1 AND c.status <> 'ARCHIVED'
+				ORDER BY c.id
+			`, rel.id)
+			if ce != nil {
+				tx.Rollback(context.Background())
+				return ce
 			}
-			items = append(items, map[string]any{"ownerId": rel.owner, "accessId": rel.id, "clinicId": id, "clinicName": name, "doctorName": doctorName, "timezone": zone, "modality": modality, "permissions": permissions, "validUntil": a.validUntil})
+			for clinics.Next() {
+				var id, name, zone, modality string
+				if ce = clinics.Scan(&id, &name, &zone, &modality); ce != nil {
+					break
+				}
+				clinicDoc := map[string]any{
+					"ownerId": rel.owner, "accessId": rel.id, "clinicId": id, "clinicName": name,
+					"doctorName": rel.doctorName, "timezone": zone, "modality": modality,
+					"permissions": permissions, "validUntil": a.validUntil,
+				}
+				items = append(items, clinicDoc)
+				doctorClinics = append(doctorClinics, map[string]any{
+					"clinicId": id, "clinicName": name, "timezone": zone, "modality": modality,
+				})
+			}
+			if ce == nil {
+				ce = clinics.Err()
+			}
+			clinics.Close()
+			if ce != nil {
+				tx.Rollback(context.Background())
+				return ce
+			}
 		}
-		if e == nil {
-			e = clinics.Err()
+		doctorSpecialties := []map[string]any{}
+		if hasClinicalPermission(permissions) {
+			specs, se := tx.Query(r.Context(), `
+				SELECT sc.id, sc.specialty_id, sp.code, sp.display_name
+				FROM staff_access_specialties x
+				JOIN doctor_specialty_contexts sc ON sc.id = x.specialty_context_id AND sc.workspace_id = x.workspace_id
+				JOIN specialties sp ON sp.id = sc.specialty_id
+				WHERE x.access_id = $1 AND sc.onboarding_completed
+				ORDER BY sp.display_name, sc.id
+			`, rel.id)
+			if se != nil {
+				tx.Rollback(context.Background())
+				return se
+			}
+			for specs.Next() {
+				var contextID, specialtyID int64
+				var code, name string
+				if se = specs.Scan(&contextID, &specialtyID, &code, &name); se != nil {
+					break
+				}
+				doctorSpecialties = append(doctorSpecialties, map[string]any{
+					"id":          contextID,
+					"specialtyId": specialtyID,
+					"code":        code,
+					"name":        name,
+				})
+			}
+			if se == nil {
+				se = specs.Err()
+			}
+			specs.Close()
+			if se != nil {
+				tx.Rollback(context.Background())
+				return se
+			}
 		}
-		clinics.Close()
 		tx.Rollback(context.Background())
-		if e != nil {
-			return e
+		if len(doctorClinics) > 0 || len(doctorSpecialties) > 0 {
+			doctors = append(doctors, map[string]any{
+				"ownerId":     rel.owner,
+				"accessId":    rel.id,
+				"doctorName":  rel.doctorName,
+				"permissions": permissions,
+				"validUntil":  a.validUntil,
+				"clinics":     doctorClinics,
+				"specialties": doctorSpecialties,
+			})
 		}
 	}
-	api.WriteJSON(w, 200, map[string]any{"items": items})
+	api.WriteJSON(w, 200, map[string]any{
+		"serverNow":   time.Now().UTC(),
+		"items":       items,
+		"doctors":     doctors,
+		"unavailable": unavailableOwners,
+	})
 	return nil
 }
