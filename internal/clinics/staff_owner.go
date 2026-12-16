@@ -111,7 +111,7 @@ func (s *Service) staffOwnerList(w http.ResponseWriter, r *http.Request, user st
 			capabilities["reason"] = "SECRETARY_MANAGEMENT_DISABLED"
 		}
 	}
-	api.WriteJSON(w, 200, map[string]any{"items": items, "capabilities": capabilities})
+	api.WriteJSON(w, 200, map[string]any{"serverNow": time.Now().UTC(), "items": items, "capabilities": capabilities})
 	return nil
 }
 func (s *Service) staffOwnerWrite(w http.ResponseWriter, r *http.Request, user, op string) error {

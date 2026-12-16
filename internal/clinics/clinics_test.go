@@ -291,7 +291,7 @@ func TestClinicOwnershipQuotaStatesAndOfflineSnapshot(t *testing.T) {
 	assertCode(t, f.request("GET", "/clinics", owner, ""), 200, "")
 	w = f.request("GET", "/clinics/capabilities", owner, "")
 	assertCode(t, w, 200, "")
-	if !bytes.Contains(w.Body.Bytes(), []byte(`"create":false`)) || !bytes.Contains(w.Body.Bytes(), []byte(`"status":"UNAVAILABLE"`)) {
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"create":false`)) || !bytes.Contains(w.Body.Bytes(), []byte(`"status":"UNAVAILABLE"`)) || !bytes.Contains(w.Body.Bytes(), []byte(`"serverNow":"`)) {
 		t.Fatal(w.Body.String())
 	}
 	f.mode.Store(0)

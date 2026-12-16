@@ -23,11 +23,14 @@ func TestStaffInvitationLinkInspectionAndOptionalPhone(t *testing.T) {
 	}
 	w = f.request("GET", "/secretaries", owner, "")
 	assertCode(t, w, 200, "")
-	var list struct{ Items []staffAccess }
+	var list struct {
+		ServerNow string        `json:"serverNow"`
+		Items     []staffAccess `json:"items"`
+	}
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Items) != 1 || list.Items[0].Phone != "+5491123456789" || list.Items[0].Email != "assistant@example.invalid" {
+	if list.ServerNow == "" || len(list.Items) != 1 || list.Items[0].Phone != "+5491123456789" || list.Items[0].Email != "assistant@example.invalid" {
 		t.Fatalf("contact not persisted: %s", w.Body)
 	}
 	if _, err := f.pool.Exec(t.Context(), "UPDATE staff_access SET phone='invalid' WHERE id=$1", result.ID); err == nil {

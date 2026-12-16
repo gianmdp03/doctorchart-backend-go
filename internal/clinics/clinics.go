@@ -289,7 +289,7 @@ func (s *Service) capabilities(w http.ResponseWriter, r *http.Request, user stri
 			reason = "APPOINTMENTS_DISABLED"
 		}
 	}
-	api.WriteJSON(w, 200, map[string]any{"entitlements": ent, "usage": map[string]int64{"counted": count}, "actions": actions, "reason": reason})
+	api.WriteJSON(w, 200, map[string]any{"serverNow": time.Now().UTC(), "entitlements": ent, "usage": map[string]int64{"counted": count}, "actions": actions, "reason": reason})
 	return nil
 }
 
