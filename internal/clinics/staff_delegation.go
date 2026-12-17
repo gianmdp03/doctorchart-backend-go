@@ -137,6 +137,7 @@ func (s *Service) staffReadTx(r *http.Request, a *staffAdmission) (pgx.Tx, error
 }
 func (s *Service) staffDelegatedRoutes(mux *http.ServeMux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc) {
 	mux.HandleFunc("GET "+staffBase+"/assignments", wrap(s.staffAssignments))
+	mux.HandleFunc("POST "+staffBase+"/invitations/{accessId}/accept", wrap(s.staffAcceptPendingInvitation))
 	base := staffBase + "/owners/{ownerId}"
 	mux.HandleFunc("GET "+base+"/clinics/{clinicId}/bookings", wrap(s.staffBookings))
 	mux.HandleFunc("GET "+base+"/clinics/{clinicId}/booking-form", wrap(s.getStaffBookingForm))
@@ -271,6 +272,151 @@ func (s *Service) staffBookings(w http.ResponseWriter, r *http.Request) error {
 	api.WriteJSON(w, 200, map[string]any{"items": items, "page": page, "size": size, "hasMore": more})
 	return nil
 }
+func (s *Service) staffAcceptPendingInvitation(w http.ResponseWriter, r *http.Request) error {
+	session, err := s.staffSession(r, true)
+	if err != nil {
+		return err
+	}
+	accessID := r.PathValue("accessId")
+	if !opaqueID.MatchString(accessID) {
+		return staffForbidden()
+	}
+	tx, err := s.pool.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.Background())
+
+	var workspace int64
+	var ownerID, doctorName string
+	err = tx.QueryRow(r.Context(), `
+		SELECT a.workspace_id, w.user_id, COALESCE(NULLIF(btrim(p.name), ''), 'Profesional asignado')
+		FROM staff_access a
+		JOIN doctor_workspaces w ON w.id = a.workspace_id
+		LEFT JOIN booking_publications p ON p.workspace_id = a.workspace_id
+		WHERE a.id = $1 AND a.email = $2 AND a.account_id IS NULL AND a.active
+	`, accessID, session.Email).Scan(&workspace, &ownerID, &doctorName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return api.Failure(404, "INVITATION_NOT_FOUND", "La invitación venció, fue revocada o ya fue aceptada.")
+	}
+	if err != nil {
+		return err
+	}
+	// Serialize with physician edits/revocations using workspace first, then staff_access and account.
+	if _, err = tx.Exec(r.Context(), "SELECT id FROM doctor_workspaces WHERE id=$1 FOR UPDATE", workspace); err != nil {
+		return err
+	}
+	var lockedID string
+	err = tx.QueryRow(r.Context(), `
+		SELECT a.id::text
+		FROM staff_access a
+		WHERE a.id = $1 AND a.email = $2 AND a.account_id IS NULL AND a.active
+		  AND EXISTS (
+		      SELECT 1 FROM staff_invitations i
+		      WHERE i.access_id = a.id AND i.consumed_at IS NULL AND i.expires_at > clock_timestamp()
+		  )
+		FOR UPDATE OF a
+	`, accessID, session.Email).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return api.Failure(404, "INVITATION_NOT_FOUND", "La invitación venció, fue revocada o ya fue aceptada.")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(r.Context(), "SELECT id FROM staff_accounts WHERE id=$1 FOR SHARE", session.ID); err != nil {
+		return err
+	}
+	var sessionValid bool
+	if err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM staff_sessions WHERE token_hash=$1 AND account_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp())`, session.hash, session.ID).Scan(&sessionValid); err != nil {
+		return err
+	}
+	if !sessionValid {
+		return staffUnauth()
+	}
+	if _, err = tx.Exec(r.Context(), "UPDATE staff_access SET account_id=$1, version=version+1 WHERE id=$2", session.ID, lockedID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(r.Context(), "UPDATE staff_invitations SET consumed_at=COALESCE(consumed_at, clock_timestamp()) WHERE access_id=$1", lockedID); err != nil {
+		return err
+	}
+	if err = staffAudit(r.Context(), tx, session.ID, lockedID, "ACTIVATED"); err != nil {
+		return err
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	api.WriteJSON(w, 200, map[string]any{
+		"accessId":   lockedID,
+		"ownerId":    ownerID,
+		"doctorName": doctorName,
+	})
+	return nil
+}
+
+func (s *Service) readPendingStaffInvitations(ctx context.Context, email string) ([]map[string]any, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT a.id::text, w.user_id, COALESCE(NULLIF(btrim(p.name), ''), 'Profesional asignado'),
+		       (
+		           SELECT max(i.expires_at)
+		           FROM staff_invitations i
+		           WHERE i.access_id = a.id AND i.consumed_at IS NULL AND i.expires_at > clock_timestamp()
+		       ) AS expires_at,
+		       ARRAY(
+		           SELECT CASE WHEN c.modality = 'TELECONSULTATION' THEN c.name || ' · Teleconsulta' ELSE c.name END
+		           FROM staff_access_clinics x
+		           JOIN clinics c ON c.id = x.clinic_id AND c.workspace_id = a.workspace_id
+		           WHERE x.access_id = a.id AND c.status <> 'ARCHIVED'
+		           ORDER BY c.name, c.id
+		       ),
+		       ARRAY(
+		           SELECT sp.display_name
+		           FROM staff_access_specialties x
+		           JOIN doctor_specialty_contexts sc ON sc.id = x.specialty_context_id AND sc.workspace_id = a.workspace_id
+		           JOIN specialties sp ON sp.id = sc.specialty_id
+		           WHERE x.access_id = a.id AND sc.onboarding_completed
+		           ORDER BY sp.display_name, sc.id
+		       )
+		FROM staff_access a
+		JOIN doctor_workspaces w ON w.id = a.workspace_id
+		LEFT JOIN booking_publications p ON p.workspace_id = a.workspace_id
+		WHERE a.email = $1 AND a.account_id IS NULL AND a.active
+		  AND EXISTS (
+		      SELECT 1 FROM staff_invitations i
+		      WHERE i.access_id = a.id AND i.consumed_at IS NULL AND i.expires_at > clock_timestamp()
+		  )
+		ORDER BY lower(COALESCE(NULLIF(btrim(p.name), ''), 'Profesional asignado')), a.id
+		LIMIT 25
+	`, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pending := []map[string]any{}
+	for rows.Next() {
+		var accessID, ownerID, doctorName string
+		var expiresAt time.Time
+		var agendas, specialties []string
+		if err = rows.Scan(&accessID, &ownerID, &doctorName, &expiresAt, &agendas, &specialties); err != nil {
+			return nil, err
+		}
+		if agendas == nil {
+			agendas = []string{}
+		}
+		if specialties == nil {
+			specialties = []string{}
+		}
+		pending = append(pending, map[string]any{
+			"accessId":    accessID,
+			"ownerId":     ownerID,
+			"doctorName":  doctorName,
+			"expiresAt":   expiresAt,
+			"agendas":     agendas,
+			"specialties": specialties,
+		})
+	}
+	return pending, rows.Err()
+}
+
 func (s *Service) staffAssignments(w http.ResponseWriter, r *http.Request) error {
 	session, err := s.staffSession(r, false)
 	if err != nil {
@@ -282,7 +428,7 @@ func (s *Service) staffAssignments(w http.ResponseWriter, r *http.Request) error
 		JOIN doctor_workspaces w ON w.id = a.workspace_id
 		LEFT JOIN booking_publications p ON p.workspace_id = a.workspace_id
 		WHERE a.account_id = $1 AND a.active
-		ORDER BY a.id
+		ORDER BY lower(COALESCE(NULLIF(btrim(p.name), ''), 'Profesional asignado')), a.id
 		LIMIT 100
 	`, session.ID)
 	if err != nil {
@@ -303,22 +449,43 @@ func (s *Service) staffAssignments(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	pendingInvitations, err := s.readPendingStaffInvitations(r.Context(), session.Email)
+	if err != nil {
+		return err
+	}
 	items := []map[string]any{}
 	doctors := []map[string]any{}
 	unavailableOwners := []map[string]any{}
+	var transientErr error
+	transientFailures := 0
 	for _, rel := range relations {
 		a := &staffAdmission{session: session, owner: rel.owner, access: rel.id, operation: ""}
 		tx, e := s.staffReadTx(r, a)
 		if e != nil {
-			if failure, ok := e.(*api.Error); ok && (failure.Status == 403 || failure.Status == 401) {
-				if failure.Code == "SECRETARY_MANAGEMENT_DISABLED" {
+			if failure, ok := e.(*api.Error); ok {
+				if failure.Status == 401 {
+					return e
+				}
+				if failure.Status == 403 {
+					if failure.Code == "SECRETARY_MANAGEMENT_DISABLED" {
+						unavailableOwners = append(unavailableOwners, map[string]any{
+							"ownerId":    rel.owner,
+							"doctorName": rel.doctorName,
+							"reason":     failure.Code,
+						})
+					}
+					continue
+				}
+				if failure.Status == 503 {
+					transientErr = e
+					transientFailures++
 					unavailableOwners = append(unavailableOwners, map[string]any{
 						"ownerId":    rel.owner,
 						"doctorName": rel.doctorName,
 						"reason":     failure.Code,
 					})
+					continue
 				}
-				continue
 			}
 			return e
 		}
@@ -413,11 +580,15 @@ func (s *Service) staffAssignments(w http.ResponseWriter, r *http.Request) error
 			})
 		}
 	}
+	if len(doctors) == 0 && len(pendingInvitations) == 0 && transientErr != nil && transientFailures == len(relations) {
+		return transientErr
+	}
 	api.WriteJSON(w, 200, map[string]any{
-		"serverNow":   time.Now().UTC(),
-		"items":       items,
-		"doctors":     doctors,
-		"unavailable": unavailableOwners,
+		"serverNow":          time.Now().UTC(),
+		"items":              items,
+		"doctors":            doctors,
+		"unavailable":        unavailableOwners,
+		"pendingInvitations": pendingInvitations,
 	})
 	return nil
 }

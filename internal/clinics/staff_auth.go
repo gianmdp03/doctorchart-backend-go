@@ -287,7 +287,8 @@ func (s *Service) staffActivate(w http.ResponseWriter, r *http.Request) error {
 	defer tx.Rollback(context.Background())
 	// Serialize with physician revocation using workspace first, invitation second.
 	var workspace int64
-	err = tx.QueryRow(r.Context(), "SELECT a.workspace_id FROM staff_invitations i JOIN staff_access a ON a.id=i.access_id WHERE token_hash=$1", staffHash(req.Code)).Scan(&workspace)
+	var ownerID string
+	err = tx.QueryRow(r.Context(), "SELECT a.workspace_id,w.user_id FROM staff_invitations i JOIN staff_access a ON a.id=i.access_id JOIN doctor_workspaces w ON w.id=a.workspace_id WHERE token_hash=$1", staffHash(req.Code)).Scan(&workspace, &ownerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return staffCredentials()
 	}
@@ -345,7 +346,7 @@ func (s *Service) staffActivate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	setStaffCookie(w, token, expires)
-	api.WriteJSON(w, 200, map[string]any{"email": email, "name": name, "csrfToken": staffHash(token + ":csrf"), "expiresAt": expires})
+	api.WriteJSON(w, 200, map[string]any{"email": email, "name": name, "csrfToken": staffHash(token + ":csrf"), "expiresAt": expires, "ownerId": ownerID})
 	return nil
 }
 func (s *Service) staffChangePassword(w http.ResponseWriter, r *http.Request) error {
