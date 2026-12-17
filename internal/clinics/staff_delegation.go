@@ -113,7 +113,15 @@ func staffFields(source map[string]any, keys ...string) map[string]any {
 }
 
 func (s *Service) staffReadTx(r *http.Request, a *staffAdmission) (pgx.Tx, error) {
-	snapshot, err := s.staffRights.Resolve(r.Context(), a.owner)
+	return s.staffReadTxWith(r, a, s.staffRights.Resolve)
+}
+
+func (s *Service) staffReadTxForCapabilities(r *http.Request, a *staffAdmission) (pgx.Tx, error) {
+	return s.staffReadTxWith(r, a, s.staffRights.ResolveForCapabilities)
+}
+
+func (s *Service) staffReadTxWith(r *http.Request, a *staffAdmission, resolve func(context.Context, string) (billing.Snapshot, error)) (pgx.Tx, error) {
+	snapshot, err := resolve(r.Context(), a.owner)
 	if err != nil {
 		return nil, unavailable()
 	}
@@ -460,7 +468,7 @@ func (s *Service) staffAssignments(w http.ResponseWriter, r *http.Request) error
 	transientFailures := 0
 	for _, rel := range relations {
 		a := &staffAdmission{session: session, owner: rel.owner, access: rel.id, operation: ""}
-		tx, e := s.staffReadTx(r, a)
+		tx, e := s.staffReadTxForCapabilities(r, a)
 		if e != nil {
 			if failure, ok := e.(*api.Error); ok {
 				if failure.Status == 401 {

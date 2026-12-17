@@ -13,6 +13,7 @@ func TestStaffRouteAllowlistAndClinicalBoundary(t *testing.T) {
 		{"GET", "/api/doctorchart/staff/session"},
 		{"GET", "/api/doctorchart/staff/assignments"},
 		{"POST", "/api/doctorchart/staff/login"},
+		{"POST", "/api/doctorchart/staff/invitations/" + owner + "/accept"},
 		{"GET", base + "/clinics/10/bookings"},
 		{"GET", base + "/clinics/10/availability"},
 		{"GET", base + "/clinics/10/booking-form"},
@@ -53,6 +54,8 @@ func TestStaffRouteAllowlistAndClinicalBoundary(t *testing.T) {
 		{"POST", base + "/patients/42/export"},
 		{"GET", base + "/patients/0"},
 		{"GET", "/api/doctorchart/patients"},
+		{"GET", "/api/doctorchart/staff/invitations/" + owner + "/accept"},
+		{"POST", "/api/doctorchart/staff/invitations/not-a-uuid/accept"},
 	}
 	for _, tc := range denied {
 		if StaffRoute(tc.method, tc.path) {

@@ -118,9 +118,11 @@ func (e *Entitlements) Resolve(ctx context.Context, owner string) (Snapshot, err
 	return e.resolve(ctx, owner, 0)
 }
 
+const capabilitiesMinValidity = 25 * time.Second
+
 // ResolveForCapabilities gives the UI time to renew before its current lease expires.
 func (e *Entitlements) ResolveForCapabilities(ctx context.Context, owner string) (Snapshot, error) {
-	return e.resolve(ctx, owner, 10*time.Second)
+	return e.resolve(ctx, owner, capabilitiesMinValidity)
 }
 
 func sleepEntitlement(ctx context.Context, d time.Duration) bool {

@@ -280,6 +280,9 @@ func StaffRoute(method, p string) bool {
 		}
 		return false
 	}
+	if len(parts) == 3 && method == "POST" && parts[0] == "invitations" && publicUUID.MatchString(parts[1]) && parts[2] == "accept" {
+		return true
+	}
 	if len(parts) < 3 || parts[0] != "owners" || !publicUUID.MatchString(parts[1]) {
 		return false
 	}

@@ -128,12 +128,12 @@ func TestCapabilitiesRenewBeforeTheCachedLeaseExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	elapsed.Store(49)
+	elapsed.Store(34)
 	current, err := e.ResolveForCapabilities(t.Context(), "owner")
 	if err != nil || !current.ValidUntil.Equal(original.ValidUntil) || calls.Load() != 1 {
 		t.Fatalf("healthy lease should be cached: expiry %v, calls %d, err %v", current.ValidUntil, calls.Load(), err)
 	}
-	elapsed.Store(55)
+	elapsed.Store(45)
 	current, err = e.Resolve(t.Context(), "owner")
 	if err != nil || !current.ValidUntil.Equal(original.ValidUntil) || calls.Load() != 1 {
 		t.Fatalf("ordinary requests should use the valid cached lease: expiry %v, calls %d, err %v", current.ValidUntil, calls.Load(), err)

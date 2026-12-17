@@ -92,6 +92,7 @@ func readStaffAccess(ctx context.Context, q scheduleReader, workspace int64) ([]
 	return items, rows.Err()
 }
 func (s *Service) staffOwnerList(w http.ResponseWriter, r *http.Request, user string) error {
+	w.Header().Set("Cache-Control", "no-store, private")
 	workspace, err := s.workspace(r.Context(), user)
 	if err != nil {
 		return err
@@ -101,7 +102,7 @@ func (s *Service) staffOwnerList(w http.ResponseWriter, r *http.Request, user st
 		return err
 	}
 	capabilities := map[string]any{"manage": false, "reason": "ENTITLEMENTS_UNAVAILABLE", "validUntil": nil}
-	snapshot, e := s.staffRights.Resolve(r.Context(), user)
+	snapshot, e := s.staffRights.ResolveForCapabilities(r.Context(), user)
 	if e == nil {
 		capabilities["validUntil"] = snapshot.ValidUntil
 		if staffRight(snapshot) == nil {
