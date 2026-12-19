@@ -19,7 +19,7 @@ func (s *Service) bookingPortalRoutes(mux *http.ServeMux) {
 			if r.URL.RawQuery != "" {
 				return api.Invalid("Ingresá los datos solamente en el formulario.")
 			}
-			if origin := s.notices.PublicOrigin(); origin != "" && r.Header.Get("Origin") != origin {
+			if origin := s.notices.PublicOrigin(); origin != "" && !s.notices.IsAllowedOrigin(r.Header.Get("Origin")) {
 				return api.Failure(403, "INVALID_PUBLIC_CONTEXT", "Abrí Mis turnos desde DoctorChart.")
 			}
 			return fn(w, r)

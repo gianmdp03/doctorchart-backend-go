@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"slices"
 	"time"
 	_ "time/tzdata"
 
@@ -27,17 +28,19 @@ import (
 type Config struct {
 	Enabled                           bool
 	Key, PublicOrigin                 string
+	AllowedOrigins                    []string
 	MailServiceURL, MailServiceAPIKey string
 }
 type Sender interface {
 	Send(context.Context, mailclient.Message) (mailclient.Result, error)
 }
 type Service struct {
-	pool        *pgxpool.Pool
-	cipher      cipher.AEAD
-	sender      Sender
-	origin      string
-	recoveryKey []byte
+	pool           *pgxpool.Pool
+	cipher         cipher.AEAD
+	sender         Sender
+	origin         string
+	allowedOrigins []string
+	recoveryKey    []byte
 }
 type Message struct {
 	Date        time.Time      `json:"date"`
@@ -69,13 +72,26 @@ func Token() string {
 	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 func Hash(value string) string { h := sha256.Sum256([]byte(value)); return hex.EncodeToString(h[:]) }
+func validHTTPSOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
+
 func New(pool *pgxpool.Pool, c Config) (*Service, error) {
 	if !c.Enabled {
 		return nil, nil
 	}
-	u, err := url.Parse(c.PublicOrigin)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+	if !validHTTPSOrigin(c.PublicOrigin) {
 		return nil, errors.New("notifications require an exact HTTPS public origin")
+	}
+	var allowed []string
+	for _, item := range c.AllowedOrigins {
+		if !validHTTPSOrigin(item) {
+			return nil, errors.New("notifications allowed origins require exact HTTPS origins")
+		}
+		if item != c.PublicOrigin && !slices.Contains(allowed, item) {
+			allowed = append(allowed, item)
+		}
 	}
 	sender, err := mailclient.New(c.MailServiceURL, c.MailServiceAPIKey, nil)
 	if err != nil {
@@ -84,6 +100,7 @@ func New(pool *pgxpool.Pool, c Config) (*Service, error) {
 	s, err := NewWithSender(pool, c.Key, sender)
 	if err == nil {
 		s.origin = c.PublicOrigin
+		s.allowedOrigins = allowed
 	}
 	return s, err
 }
@@ -124,6 +141,15 @@ func (s *Service) open(value []byte, aad string) ([]byte, error) {
 }
 
 func (s *Service) PublicOrigin() string { return s.origin }
+
+// IsAllowedOrigin reports whether origin matches the canonical PublicOrigin or
+// one of the configured additional HTTPS origins for patient portal requests.
+func (s *Service) IsAllowedOrigin(origin string) bool {
+	if origin == "" {
+		return false
+	}
+	return origin == s.origin || slices.Contains(s.allowedOrigins, origin)
+}
 
 func (s *Service) SealPortalSession(value []byte) string {
 	return base64.RawURLEncoding.EncodeToString(s.seal(value, "booking-portal-cookie"))

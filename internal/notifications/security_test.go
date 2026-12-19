@@ -80,6 +80,39 @@ func TestNotificationUsesMailService(t *testing.T) {
 		t.Fatal("missing mail service accepted")
 	}
 }
+
+func TestNotificationsAllowedOriginsValidation(t *testing.T) {
+	key := strings.Repeat("m", 32)
+	c := Config{
+		Enabled:           true,
+		Key:               base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)),
+		PublicOrigin:      "https://doctorchart.example",
+		AllowedOrigins:    []string{"https://turnosmedicos.example", "https://doctorchart.example"},
+		MailServiceURL:    "https://mail.example",
+		MailServiceAPIKey: key,
+	}
+	s, err := New(nil, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.IsAllowedOrigin("https://doctorchart.example") || !s.IsAllowedOrigin("https://turnosmedicos.example") {
+		t.Fatal("expected canonical and additional origins to be allowed")
+	}
+	if s.IsAllowedOrigin("https://evil.example") || s.IsAllowedOrigin("") {
+		t.Fatal("expected disallowed or empty origin to be rejected")
+	}
+	if s.PublicOrigin() != "https://doctorchart.example" {
+		t.Fatal("canonical PublicOrigin must remain unchanged for email links")
+	}
+	c.AllowedOrigins = []string{"http://insecure.example"}
+	if _, err := New(nil, c); err == nil {
+		t.Fatal("expected non-HTTPS allowed origin to be rejected")
+	}
+	c.AllowedOrigins = []string{"https://turnosmedicos.example/path"}
+	if _, err := New(nil, c); err == nil {
+		t.Fatal("expected allowed origin with path to be rejected")
+	}
+}
 func TestNotificationSpanishAdministrativeTemplatesAndStableMessageID(t *testing.T) {
 	s, err := NewWithSender(nil, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)), discardMail{})
 	if err != nil {

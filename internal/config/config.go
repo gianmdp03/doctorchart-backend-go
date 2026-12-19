@@ -125,10 +125,17 @@ func Load() (Config, error) {
 		return c, err
 	}
 	if notifyEnabled {
+		var allowedOrigins []string
+		for _, part := range strings.Split(get("notifications.allowed-origins", "NOTIFICATIONS_ALLOWED_ORIGINS", ""), ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				allowedOrigins = append(allowedOrigins, trimmed)
+			}
+		}
 		c.Notifications = notifications.Config{
 			Enabled:           true,
 			Key:               get("notifications.key", "NOTIFICATIONS_KEY", ""),
 			PublicOrigin:      get("notifications.public-origin", "NOTIFICATIONS_PUBLIC_ORIGIN", ""),
+			AllowedOrigins:    allowedOrigins,
 			MailServiceURL:    get("notifications.mail-service.url", "NOTIFICATIONS_MAIL_SERVICE_URL", ""),
 			MailServiceAPIKey: get("notifications.mail-service.api-key", "NOTIFICATIONS_MAIL_SERVICE_API_KEY", ""),
 		}
@@ -139,6 +146,12 @@ func Load() (Config, error) {
 		origin, e := url.Parse(c.Notifications.PublicOrigin)
 		if e != nil || origin.Scheme != "https" || origin.Host == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
 			return c, errors.New("NOTIFICATIONS_PUBLIC_ORIGIN debe ser un origen HTTPS exacto")
+		}
+		for _, extra := range c.Notifications.AllowedOrigins {
+			parsed, pe := url.Parse(extra)
+			if pe != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+				return c, errors.New("NOTIFICATIONS_ALLOWED_ORIGINS debe contener orígenes HTTPS exactos separados por comas")
+			}
 		}
 		if _, e = mailclient.New(c.Notifications.MailServiceURL, c.Notifications.MailServiceAPIKey, nil); e != nil {
 			return c, e
